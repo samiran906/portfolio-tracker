@@ -1789,7 +1789,7 @@ def create_app():
                     w.account_id,
                     a.name AS account_name,
                     w.cash_balance,
-                    a.base_currency AS currency,
+                    w.currency,
                     w.updated_at
                 FROM account_wallet_cash w
                 JOIN accounts a ON a.id = w.account_id
@@ -1814,6 +1814,8 @@ def create_app():
             return jsonify({
                 "error": "wallet cash is supported only for Zerodha and INDmoney"
             }), 400
+
+        wallet_currency = "INR" if account_id == 1 else "USD"
 
         payload = request.get_json(silent=True)
         if not isinstance(payload, dict):
@@ -1850,10 +1852,12 @@ def create_app():
                         INSERT INTO account_wallet_cash AS w (
                             account_id,
                             cash_balance,
+                            currency,
                             updated_at
                         )
                         SELECT
                             a.id,
+                            %s,
                             %s,
                             NOW()
                         FROM accounts AS a
@@ -1862,6 +1866,7 @@ def create_app():
                           AND a.account_role = 'PORTFOLIO'
                         ON CONFLICT (account_id) DO UPDATE
                         SET cash_balance = EXCLUDED.cash_balance,
+                            currency = EXCLUDED.currency,
                             updated_at = NOW()
                         RETURNING
                             w.account_id,
@@ -1871,14 +1876,10 @@ def create_app():
                                 WHERE a.id = w.account_id
                             ) AS account_name,
                             w.cash_balance,
-                            (
-                                SELECT a.base_currency
-                                FROM accounts AS a
-                                WHERE a.id = w.account_id
-                            ) AS currency,
+                            w.currency,
                             w.updated_at;
                         """,
-                        (balance, account_id),
+                        (balance, wallet_currency, account_id),
                     )
                     row = cursor.fetchone()
 
