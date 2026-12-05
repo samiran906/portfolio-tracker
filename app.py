@@ -1849,35 +1849,67 @@ def create_app():
                 with connection.cursor() as cursor:
                     cursor.execute(
                         """
-                        INSERT INTO account_wallet_cash AS w (
-                            account_id,
-                            cash_balance,
-                            currency,
-                            updated_at
+                        WITH current_wallet AS (
+                            INSERT INTO account_wallet_cash AS w (
+                                account_id,
+                                cash_balance,
+                                currency,
+                                updated_at
+                            )
+                            SELECT
+                                a.id,
+                                %s,
+                                %s,
+                                NOW()
+                            FROM accounts AS a
+                            WHERE a.id = %s
+                              AND a.is_active = TRUE
+                              AND a.account_role = 'PORTFOLIO'
+                            ON CONFLICT (account_id) DO UPDATE
+                            SET cash_balance = EXCLUDED.cash_balance,
+                                currency = EXCLUDED.currency,
+                                updated_at = NOW()
+                            RETURNING
+                                w.account_id,
+                                w.cash_balance,
+                                w.currency,
+                                w.updated_at
+                        ),
+                        history_write AS (
+                            INSERT INTO account_wallet_cash_history AS h (
+                                account_id,
+                                balance_date,
+                                cash_balance,
+                                currency,
+                                recorded_at
+                            )
+                            SELECT
+                                cw.account_id,
+                                (cw.updated_at AT TIME ZONE 'Asia/Kolkata')::DATE,
+                                cw.cash_balance,
+                                cw.currency,
+                                cw.updated_at
+                            FROM current_wallet AS cw
+                            ON CONFLICT (account_id, balance_date) DO UPDATE
+                            SET cash_balance = EXCLUDED.cash_balance,
+                                currency = EXCLUDED.currency,
+                                recorded_at = EXCLUDED.recorded_at
+                            RETURNING account_id
                         )
                         SELECT
-                            a.id,
-                            %s,
-                            %s,
-                            NOW()
-                        FROM accounts AS a
-                        WHERE a.id = %s
-                          AND a.is_active = TRUE
-                          AND a.account_role = 'PORTFOLIO'
-                        ON CONFLICT (account_id) DO UPDATE
-                        SET cash_balance = EXCLUDED.cash_balance,
-                            currency = EXCLUDED.currency,
-                            updated_at = NOW()
-                        RETURNING
-                            w.account_id,
+                            cw.account_id,
                             (
                                 SELECT a.name
                                 FROM accounts AS a
-                                WHERE a.id = w.account_id
+                                WHERE a.id = cw.account_id
                             ) AS account_name,
-                            w.cash_balance,
-                            w.currency,
-                            w.updated_at;
+                            cw.cash_balance,
+                            cw.currency,
+                            cw.updated_at
+                        FROM current_wallet AS cw
+                        CROSS JOIN (
+                            SELECT COUNT(*) FROM history_write
+                        ) AS history_result;
                         """,
                         (balance, wallet_currency, account_id),
                     )

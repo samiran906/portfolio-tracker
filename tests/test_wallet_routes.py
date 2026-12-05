@@ -121,6 +121,18 @@ class WalletRouteTests(unittest.TestCase):
                     cursor.sql,
                 )
                 self.assertIn("w.currency", cursor.sql)
+                self.assertIn(
+                    "INSERT INTO account_wallet_cash_history",
+                    cursor.sql,
+                )
+                self.assertIn(
+                    "ON CONFLICT (account_id, balance_date) DO UPDATE",
+                    cursor.sql,
+                )
+                self.assertIn(
+                    "AT TIME ZONE 'Asia/Kolkata'",
+                    cursor.sql,
+                )
 
     @patch("app.connect")
     def test_put_rejects_unsupported_account(self, connect):
