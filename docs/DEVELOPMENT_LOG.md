@@ -1,0 +1,323 @@
+# Portfolio Tracker — Development Log
+
+**Last updated:** 7 December 2026 (Asia/Kolkata)
+
+This is a chronological record of significant project decisions, database changes, tests and deployment checkpoints. It is not a substitute for Git history or the SQL migration files. Use it to understand why a change was made and what remains to be done.
+
+---
+
+## 1. Baseline architecture and product decisions
+
+The project evolved into a multi-account investment and net-worth tracker using Flask, PostgreSQL and a browser-based dashboard.
+
+Important modelling decisions established before the December 2026 work:
+
+- Accounts are separate from securities.
+- An account_security association represents a specific security held in a specific account.
+- Security transactions drive holding quantity and cost basis.
+- BUY, SELL, BONUS and SPLIT are the chosen security transaction types.
+- Quantities may be fractional.
+- The user enters positive transaction quantities/amounts; type controls direction.
+- The user chose not to add issuer and ISIN as required fields in the securities schema.
+- Transaction date is the operative date; a separate settlement date was not required for the chosen design.
+- Dividend income is handled at cash/account/portfolio level, not mixed into security XIRR.
+- Bank cash is a portfolio asset; NPS and EPS are balance-only/retirement assets.
+- The user's Emergency Fund policy includes Kotak Bank and Debt-classified investments, but excludes SBI funds earmarked for market opportunities.
+
+## 2. 6 December 2026 — Broker funding model
+
+### Problem
+
+The portfolio had three broker accounts with different funding behaviour:
+
+- Zerodha uses a broker wallet.
+- INDmoney uses a broker wallet (USD).
+- Paytm Money trades are directly funded from the bank rather than from a separate broker wallet.
+
+Treating all three as wallet-funded would make invested-capital and XIRR calculations incorrect or double-counted.
+
+### Changes
+
+Migrations:
+- migrations/20261206_add_account_funding_model.sql
+- migrations/20261206_set_broker_funding_models.sql
+
+Added accounts.funding_model with allowed values WALLET, DIRECT_BANK and NOT_APPLICABLE.
+
+Configured:
+- Zerodha: WALLET.
+- INDmoney: WALLET.
+- Paytm Money: DIRECT_BANK.
+- Non-broker accounts: NOT_APPLICABLE.
+
+Application changes:
+- Account management API and UI expose the funding model.
+- Account Transactions excludes DIRECT_BANK broker accounts from its cash transaction account choices.
+- Security Transactions continue to allow Paytm Money holdings/trades.
+- API validation rejects account cash transactions for the DIRECT_BANK broker.
+
+## 3. 6 December 2026 — Direct-bank XIRR treatment
+
+### Problem
+
+Paytm Money's security BUY/SELL activity is funded directly by the linked bank. It should count as portfolio external investment flow, but the same flow must not be double-counted as broker wallet funding.
+
+### Changes
+
+Migration:
+- migrations/20261206_add_direct_bank_xirr_flows.sql
+
+Updated:
+- get_account_xirr_cash_flows_as_of_date(...)
+- get_total_portfolio_xirr_cash_flows_as_of_date(...)
+
+For DIRECT_BANK accounts:
+- BUY settlement is a negative investment cash flow.
+- SELL settlement is a positive return/redemption flow.
+- Cash ledger flows for that DIRECT_BANK broker are excluded.
+
+For wallet brokers:
+- Cash ledger deposits/withdrawals remain the source of external account funding flows.
+- Security BUY/SELL trades are not independently counted as new external portfolio contributions.
+
+The same distinction was applied in dashboard invested-capital, portfolio external-flow and per-account daily-flow SQL.
+
+## 4. 6 December 2026 — Development seed data
+
+The development seed script was updated to understand broker funding models.
+
+File:
+- seed_development_data.py
+
+A development seed set was applied using marker:
+- DEV-SEED-20261206
+
+It created synthetic data across the configured account/security associations and account cash/wallet/retirement records. The then-verified security transaction total was 50:
+- Zerodha: 30.
+- INDmoney: 10.
+- Paytm Money: 10.
+
+Paytm's security transactions were retained; Paytm cash activities were not seeded.
+
+**Important:** this is development/test data, not proof of real investment history. The user had separately discussed cleanup/reset planning. Do not rerun the seed script, remove the seed marker/data, or use reset_portfolio_data.sh without explicit authorization. Inspect the live database before assuming whether these records remain.
+
+## 5. 6 December 2026 — Wallet history in historical valuations
+
+### Problem
+
+Historical valuation functions previously used current wallet cash in a way that could not reproduce the wallet balance on an earlier date. Dated wallet history was needed.
+
+Migration:
+- migrations/20261206_use_wallet_history_in_valuations.sql
+
+The get_account_wallet_cash_as_of_date(account_id, valuation_date) helper reads the latest account_wallet_cash_history record on or before the requested date.
+
+Both account-level and total-portfolio valuation functions were updated to use dated wallet history for Zerodha and INDmoney, with cash-ledger fallback when no qualifying wallet history record exists.
+
+The user had seeded wallet snapshots on dates in November and December 2026. The current wallet balances at that checkpoint were:
+- Zerodha: ₹41,744.21 INR.
+- INDmoney: US$8,947.85 USD.
+
+A historical FX rate function supports conversion of USD amounts into INR.
+
+## 6. 6 December 2026 — Bank balance history
+
+### User requirement
+
+The user wanted a Current Bank Balance section below Wallet Cash in the Transaction page.
+
+- Kotak Bank: one current total balance input.
+- SBI: separate Global Market and Indian Market allocation inputs.
+- SBI's total is their sum.
+- Both banks belong in Portfolio Value and Net Worth.
+- SBI is earmarked for market opportunities and should not contribute to Emergency Fund.
+- Kotak is eligible for Emergency Fund.
+- Bank snapshots should be recorded when the user saves them, not generated automatically every day.
+
+### Database migration
+
+Migration:
+- migrations/20261206_add_bank_balance_history.sql
+
+Created:
+- account_bank_balance_history table.
+- get_account_bank_balance_as_of_date(account_id, valuation_date) helper.
+
+The helper uses a snapshot baseline and applies only subsequent dated movements. Before the first snapshot it falls back to the transaction/transfer ledger.
+
+### Historical valuation integration
+
+Migration:
+- migrations/20261206_use_bank_balance_history_in_valuations.sql
+
+Updated both:
+- get_account_valuation_as_of_date(bigint,date).
+- get_total_portfolio_valuation_as_of_date(date).
+
+Both functions are owned by postgres and both call the bank balance helper. This dual integration matters because the total portfolio function calculates cash independently; changing only the account-level function would leave consolidated values unchanged.
+
+### API and UI
+
+Added API:
+- GET /api/manage/bank-balances
+- PUT /api/manage/bank-balances/8
+- PUT /api/manage/bank-balances/9
+
+Added a Current Bank Balance panel to templates/transactions.html with Kotak and SBI forms. Added frontend handlers in static/js/account-transactions.js:
+- Load latest bank snapshots.
+- Save Kotak total.
+- Save SBI allocations.
+- Calculate SBI total as inputs change.
+- Display last-updated date.
+- Validate non-negative values with no more than two decimal places.
+
+### Permission issue found and fixed
+
+The first live save returned HTTP 500. The Gunicorn journal identified:
+
+~~~text
+psycopg.errors.InsufficientPrivilege:
+permission denied for table account_bank_balance_history
+~~~
+
+The runtime PostgreSQL role was identified as portfolio_api. The issue was fixed by granting SELECT, INSERT and UPDATE on public.account_bank_balance_history to portfolio_api. The API GET and save flow then worked.
+
+### Saved user bank snapshots
+
+The user subsequently saved snapshots dated 6 December 2026:
+
+| Account | Snapshot |
+|---|---:|
+| Kotak Bank | ₹1,50,000 |
+| SBI Global Market | ₹10,000 |
+| SBI Indian Market | ₹1,00,000 |
+| SBI total | ₹1,10,000 |
+
+These saved snapshots should not be mistaken for the earlier 4 December ledger-derived values.
+
+## 7. 6 December 2026 — Emergency Fund dashboard policy
+
+The previous calculation used all bank balances plus Debt-classified investments. This incorrectly included SBI earmarked money.
+
+dashboard_metrics.py was updated:
+- BANK_VALUE_SQL continues to include all active PORTFOLIO bank accounts.
+- KOTAK_BANK_VALUE_SQL separately fetches Kotak Bank.
+- Emergency Fund is now Kotak Bank plus Debt investments.
+- Bank Balance continues to show Kotak plus SBI.
+
+The dashboard test was strengthened to distinguish combined bank value from Kotak-only value.
+
+At the last live historical valuation (4 December 2026), the API reported:
+- Bank Balance: ₹2,40,000.
+- Debt investments: ₹11,813.4275.
+- Emergency Fund: ₹1,56,813.4275.
+- Portfolio Value: ₹26,49,668.2325.
+- Retirement Balance: ₹3,06,000.
+- Net Worth: ₹29,55,668.2325.
+
+These figures are tied to the 4 December historical valuation and should not be described as live/current market values.
+
+## 8. Testing and deployment checkpoint
+
+At the completed bank-balance integration checkpoint:
+
+- Full unittest suite: 158 tests passed.
+- JavaScript syntax: node --check static/js/account-transactions.js passed.
+- Python syntax: python -m py_compile app.py dashboard_metrics.py passed.
+- Git whitespace check: git diff --check passed.
+- Bank balance GET endpoint returned HTTP 200 after service restart.
+- Dashboard API returned data successfully.
+- Flask service: portfolio_flask.service.
+- Local port: 5050.
+
+The service restart was explicitly approved by the user after pre-flight validation.
+
+## 9. Git checkpoint
+
+The application changes were committed and pushed to GitHub:
+
+- Commit: a4a4ccd
+- Full SHA: a4a4ccdc258692d09dbd8a545c327f20174c59a3
+- Message: Add bank balance tracking and portfolio valuation improvements
+- Branch: main
+- Remote: origin/main
+
+At that time, the remaining local untracked paths included backup artefacts and reset_portfolio_data.sh. Temporary .bak files and a backups directory were later identified for cleanup. Cleanup should be verified using git status; do not assume every local artefact has been removed.
+
+The reset_portfolio_data.sh script is protected and must not be inspected, executed, staged, committed, modified or deleted.
+
+## 10. Decisions made
+
+These are established decisions, not ideas awaiting confirmation:
+
+- Keep bank balance snapshots separate from cash transaction records.
+- Do not auto-create daily bank snapshots.
+- Save Kotak as one total.
+- Save SBI as two allocations and sum them for SBI's total value.
+- Include SBI in Portfolio Value, Net Worth and total bank balance.
+- Exclude SBI from Emergency Fund.
+- Include Kotak in Emergency Fund.
+- Include Debt-classified investments in Emergency Fund.
+- Preserve historical as-of-date valuation.
+- Treat dividends as cash/account/portfolio income rather than security XIRR.
+- Treat Paytm Money as DIRECT_BANK.
+- Treat Zerodha and INDmoney as WALLET.
+
+## 11. Open design questions and next work
+
+### Priority 1 — Separate current valuation from historical valuation
+
+The user expects the current account/dashboard view to use the latest saved bank balances, even when the latest daily market valuation date is earlier.
+
+Proposed design:
+- Keep existing historical SQL functions unchanged.
+- Add a separate latest/current valuation path.
+- Use latest saved bank and wallet balances.
+- Use latest available quote for listed securities.
+- Use latest published NAV for mutual funds.
+- Use latest available FX.
+- Return per-source timestamps and freshness indicators.
+
+This has been discussed but is not implemented.
+
+### Priority 2 — Live/near-real-time market data
+
+The user wants the dashboard to refresh displayed values approximately every minute while the web app is open.
+
+Candidate sources discussed, not selected or integrated:
+- Zerodha Kite Connect for Indian shares and ETFs.
+- A provider such as Twelve Data for US holdings MSFT and VOO.
+- Latest published official NAV for mutual funds.
+- Latest USD/INR rate source.
+
+Potential design:
+- Provider integration runs on the server, not in browser JavaScript.
+- Streaming provider connections update security_quotes.
+- The dashboard current valuation endpoint uses those latest quotes.
+- Browser refreshes the valuation response about every 60 seconds while visible and pauses when hidden.
+- Show quote timestamp, stale state and market-closed state.
+- Keep security_prices as historical daily price records.
+
+### Priority 3 — Further data integrity and tests
+
+- Add test coverage for snapshot followed by a later transaction/transfer.
+- Test historical bank valuation before and after snapshot date.
+- Test that total portfolio and account-level valuations agree for bank accounts.
+- Test that a snapshot does not change external cash flow/XIRR contributions.
+- Test cross-currency account transfer limitations before implementing currency conversion enhancements.
+- Consider making Emergency Fund eligibility configurable rather than keyed to account name.
+
+## 12. Documentation maintenance procedure
+
+Update this log after each meaningful feature or schema change. Include:
+- Date.
+- User requirement/problem.
+- Design decision.
+- Source files changed.
+- Migration names and whether applied.
+- Tests run and result.
+- Whether Flask was restarted.
+- Commit SHA and whether it was pushed.
+- Remaining limitations or follow-up work.
+
+Do not turn proposals into completed changes. Label every future item as proposed/planned until implemented and verified.

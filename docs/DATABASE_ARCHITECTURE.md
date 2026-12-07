@@ -1,0 +1,441 @@
+# Portfolio Tracker — Database Architecture
+
+**Last updated:** 7 December 2026  
+**Database:** PostgreSQL 16, database name \`portfolio_db\`  
+**Runtime application role:** \`portfolio_api\` (verified from the application's \`.env\` configuration)
+
+This document describes the established data model and the financial meaning of the main tables. It is deliberately focused on relationships and invariants rather than attempting to replace the live PostgreSQL catalog. Before changing a column, constraint, index, function signature or owner, inspect the actual database.
+
+---
+
+## 1. Architecture overview
+
+The database separates the portfolio into these domains:
+
+1. **Accounts** — where assets and investments are held.
+2. **Securities and account-security associations** — what instruments are held in which accounts.
+3. **Security transactions** — the event history used to derive quantities held and cost basis.
+4. **Account cash transactions and transfers** — cash movement history.
+5. **Wallet and bank balance snapshots** — user-entered balance observations for accounts whose live balance is not derived solely from the transaction ledger.
+6. **Prices and FX rates** — historical valuation inputs and the latest quote cache.
+7. **Classifications and dividends** — reporting dimensions and income records.
+8. **XIRR ledgers and valuation functions** — cash-flow construction and return calculations.
+9. **Balance-only accounts** — assets such as retirement balances that contribute to net worth but are not treated as security portfolios.
+
+The main relationship is:
+
+~~~text
+accounts
+  ├── account_securities ── securities
+  │       └── security_transactions
+  ├── account_cash_transactions
+  ├── account_transfers (source and destination account)
+  ├── account_wallet_cash / account_wallet_cash_history
+  ├── account_bank_balance_history
+  └── balance-only account snapshots
+
+securities
+  ├── security_prices (dated historical prices)
+  ├── security_quotes (latest quote cache)
+  ├── security_classifications ── classifications
+  └── security_dividends
+~~~
+
+The exact foreign-key and index definitions should be read from PostgreSQL before a schema migration.
+
+## 2. Accounts
+
+The accounts table is the central owner of cash and security positions.
+
+Known business fields include:
+
+- ID and unique account name.
+- Account type.
+- Base currency (three-letter currency code; currently INR for the listed accounts).
+- Active/inactive state.
+- Account role.
+- Funding model.
+- Creation/update timestamps.
+
+### Account role
+
+- PORTFOLIO: contributes to investment portfolio value and consolidated portfolio valuation.
+- BALANCE_ONLY: contributes to net worth as a reported balance, but is not treated as a securities portfolio account.
+
+### Account type
+
+The current system uses BROKER for broker accounts and BANK for bank accounts. Retirement balances are tracked as BALANCE_ONLY account balances.
+
+### Funding model
+
+The funding model migration adds a constrained field to accounts:
+
+| Value | Meaning |
+|---|---|
+| WALLET | Broker has an explicit cash wallet. Cash contributions/withdrawals are reflected in the wallet/cash ledger; security trades are not separately counted as external portfolio contributions. |
+| DIRECT_BANK | Broker trades are funded directly from the linked bank. BUY/SELL settlement amounts are included as external flows for account and total-portfolio XIRR and dashboard invested-capital/daily-flow logic. |
+| NOT_APPLICABLE | The account is not modelled as a broker funding account. |
+
+Current broker configuration:
+
+| Account | Funding model |
+|---|---|
+| Zerodha | WALLET |
+| INDmoney | WALLET |
+| Paytm Money | DIRECT_BANK |
+
+The funding model is not the same thing as account role or account type.
+
+## 3. Securities and account-security associations
+
+### Securities
+
+The securities table stores instrument metadata. Known fields include:
+
+- ID.
+- Name and symbol.
+- Instrument type.
+- Currency.
+- Exchange.
+- Country.
+- Active flag.
+- Timestamps.
+
+The design intentionally does not require issuer or ISIN fields; those were discussed and omitted from the user's chosen schema.
+
+### Account securities
+
+The account_securities table associates a security with a specific account. It is the key used by security transactions and holding calculations. A single security can be held in more than one account, so the account-security association—not only the security ID—is important when calculating holdings and security-level XIRR.
+
+### Security transactions
+
+The agreed transaction fields are:
+
+- ID.
+- account_security_id.
+- transaction_date.
+- transaction_type.
+- quantity.
+- price.
+- settlement_amount.
+- currency.
+- reference.
+- notes.
+- created_at.
+
+The selected transaction types are:
+
+- BUY
+- SELL
+- BONUS
+- SPLIT
+
+Important semantics:
+
+- Users enter positive quantity and settlement amounts for BUY and SELL; transaction type determines the direction.
+- Quantity supports fractional units.
+- Settlement amount represents the actual trade settlement value and does not include a separately calculated charge model.
+- Price precision and quantity precision are defined in the database; inspect the actual column types before changing them.
+- BONUS and SPLIT are corporate actions affecting quantity and per-unit cost basis. Their treatment is implemented in holding/cost-basis functions and should not be replaced by manually editing prior BUY rows without an approved migration.
+
+## 4. Cash transactions and account transfers
+
+### Account cash transactions
+
+The cash transaction ledger records cash activity separately from security trades. The transaction types currently used are:
+
+- DEPOSIT
+- WITHDRAWAL
+- DIVIDEND
+
+Cash amount is entered as a positive amount; the transaction type determines whether it increases or decreases account cash.
+
+For XIRR, the perspective is the investor's portfolio:
+- DEPOSIT into an investment account is an external contribution and is negative in XIRR cash-flow convention.
+- WITHDRAWAL from an investment account is an external return and is positive.
+- DIVIDEND is positive income at the account/portfolio level.
+
+The precise table DDL should be inspected rather than inferred from API payloads.
+
+### Account transfers
+
+The known account_transfers structure includes:
+
+- ID.
+- transfer_date.
+- from_account_id.
+- to_account_id.
+- amount (numeric).
+- currency (CHAR(3)).
+- reference.
+- notes.
+- created_at.
+
+A transfer is an internal movement between accounts. It must not be counted as a new external contribution to the total portfolio. It decreases the source account cash and increases destination account cash.
+
+**Known design limitation:** the transfer row stores one amount and one currency. It cannot independently represent different source and destination amounts for a cross-currency transfer, such as USD leaving one account and INR arriving in another with a conversion spread or fee. Do not assume the schema fully models cross-currency transfer details. If this becomes necessary, design explicit source amount/currency and destination amount/currency fields, plus any FX rate and fee, before implementing such transfers.
+
+## 5. Wallet cash and history
+
+### Current wallet table
+
+The account_wallet_cash table represents the most recently saved wallet cash for supported broker accounts. It stores the account, cash balance, currency and update timestamp.
+
+Current supported accounts:
+- Zerodha (account 1): INR.
+- INDmoney (account 2): USD.
+
+### Wallet history
+
+The account_wallet_cash_history table records user-entered balance snapshots with:
+
+- account_id.
+- balance_date.
+- cash_balance.
+- currency.
+- recorded_at.
+
+The account/date pair identifies the daily snapshot. Saving again on the same day updates that account/date row rather than producing a second snapshot for the same day.
+
+The helper function:
+
+- public.get_account_wallet_cash_as_of_date(account_id, valuation_date)
+
+returns the latest wallet snapshot dated on or before the requested valuation date. If no history entry exists, valuation functions fall back to the applicable cash transaction/transfer ledger calculation.
+
+Wallet snapshots are not cash-flow events and must not be added to XIRR as deposits or withdrawals.
+
+## 6. Bank balance history
+
+The bank snapshot table was added in migration:
+
+- migrations/20261206_add_bank_balance_history.sql
+
+### Table: account_bank_balance_history
+
+Columns:
+
+| Column | Meaning |
+|---|---|
+| account_id | Bank account ID; references accounts |
+| balance_date | Snapshot calendar date |
+| balance | Single total balance, used for Kotak |
+| global_market_balance | SBI allocation earmarked for global markets |
+| indian_market_balance | SBI allocation earmarked for Indian markets |
+| recorded_at | Timestamp when the snapshot was saved |
+
+The primary key is (account_id, balance_date).
+
+Database checks enforce:
+- No stored balance component may be negative.
+- Either the single total balance is populated and both SBI allocation fields are NULL, or the single total balance is NULL and both allocation fields are populated.
+
+The database shape check does not by itself identify a specific bank account. The application API enforces the supported account mapping:
+- ID 8 / Kotak Bank: one balance field.
+- ID 9 / SBI Bank: both allocation fields.
+
+SBI total is calculated as:
+
+~~~text
+SBI total = global_market_balance + indian_market_balance
+~~~
+
+The bank snapshot is an end-of-day/current balance observation for its balance_date. A new same-day save updates that day's row.
+
+### Helper function
+
+- public.get_account_bank_balance_as_of_date(account_id, valuation_date)
+
+The helper:
+1. Finds the latest snapshot where balance_date is on or before the valuation date.
+2. Uses balance for a single-balance bank, or the sum of the two SBI allocations.
+3. Applies only cash transactions dated after that snapshot and on/before the valuation date.
+4. Subtracts transfers out and adds transfers in over the same post-snapshot date range.
+5. If no snapshot exists, uses zero as the baseline and derives cash from the entire qualifying transaction/transfer ledger up to the valuation date.
+
+A snapshot is not a deposit. It replaces the need to reconstruct the balance from older ledger entries up to that snapshot date. Applying ledger movements dated on or before the snapshot as well would double-count them.
+
+### API routes
+
+Implemented in app.py:
+
+| Method | Route | Purpose |
+|---|---|---|
+| GET | /api/manage/bank-balances | Return latest saved snapshot for each supported bank |
+| PUT | /api/manage/bank-balances/8 | Save Kotak single balance |
+| PUT | /api/manage/bank-balances/9 | Save SBI global and Indian allocations |
+
+The API uses the Asia/Kolkata date for the snapshot. It validates finite, non-negative numeric values with at most two decimal places.
+
+### Database permissions
+
+The Flask connection uses runtime role portfolio_api. The role was granted:
+
+- SELECT
+- INSERT
+- UPDATE
+
+on public.account_bank_balance_history.
+
+If a save returns an insufficient-privilege error, verify grants rather than changing table ownership or granting broad database privileges.
+
+## 7. Classifications
+
+The classifications table supports named classifications and parent-child hierarchy. The security_classifications table associates securities with classifications.
+
+Known classification examples include:
+- India Equity.
+- International Equity.
+- Debt.
+- Gold.
+- Silver.
+- Fixed Income.
+
+Debt-classified securities contribute to the dashboard's debt investment metric and Emergency Fund calculation.
+
+The Emergency Fund rule is a dashboard policy, not an account role:
+- Kotak Bank balance is included.
+- Debt-classified investments are included.
+- SBI Bank balance is excluded because it is earmarked for market opportunities.
+
+The dashboard currently identifies the eligible bank by account name, Kotak Bank. If the policy needs to become configurable, consider a dedicated eligibility attribute rather than scattering account-name conditions.
+
+## 8. Security prices, quotes and currency
+
+### Historical daily prices: security_prices
+
+The known security_prices structure contains a security ID, price date, OHLC price fields and currency. The current historical valuation path calls:
+
+- public.get_security_price_as_of_date(security_id, valuation_date)
+
+This retrieves the applicable historical price on or before the valuation date.
+
+Historical prices are used for date-based valuations and should remain historical records. Do not overwrite them with minute-by-minute quote updates.
+
+### Latest quote cache: security_quotes
+
+The known security_quotes structure is keyed by security_id and stores the latest quote fields, including:
+- price.
+- quote_time.
+- open_price.
+- high_price.
+- low_price.
+- previous_close.
+- currency.
+
+This table is a natural place for the most recent quote per security. However, the existence of this table does not mean that a real-time market-data provider or WebSocket feed is already integrated into the dashboard. The current historical valuation path uses the historical security price helper.
+
+### FX rates
+
+The fx_rates table stores dated currency rates. The helper:
+
+- public.get_fx_rate_as_of_date(base_currency, quote_currency, valuation_date)
+
+uses a direct rate where available, or a reciprocal reverse rate where applicable, selecting the latest available rate on or before the requested date. Same-currency conversion is 1.0. Missing FX data should remain visible as a data-quality issue; do not silently invent a rate.
+
+The conversion helper:
+
+- public.convert_currency_amount_as_of_date(amount, from_currency, to_currency, valuation_date)
+
+is used by account and portfolio valuation functions to normalise values.
+
+Consolidated reporting is in INR. INDmoney's securities and wallet cash are USD-denominated and converted using the date-appropriate FX rate.
+
+## 9. Dividends and income
+
+The project has a security_dividends table for dividend details. The user's chosen accounting approach separates dividend income from security performance:
+
+- Dividend income should not be inserted into the security's BUY/SELL XIRR cash flows.
+- Dividend income should affect account-level and total-portfolio cash/income performance according to the account cash ledger.
+- Dividend cash is received in a bank account, then may later be transferred to an investment broker. Such transfers are internal movements, not a second external contribution.
+- The user has described importing dividend details periodically and recording/transferring the cash. Preserve the actual date/amount from the dividend record when entering the associated cash transaction.
+
+Inspect current dividend-related SQL and API paths before altering this treatment.
+
+## 10. XIRR ledgers
+
+The project contains xirr_ledgers and SQL functions that construct dated cash-flow series for:
+- A security/account-security association.
+- An account.
+- The total portfolio.
+
+The XIRR cash-flow functions are described in [VALUATION_DESIGN.md](VALUATION_DESIGN.md). The xirr_ledgers table and solver design should not be bypassed with ad hoc dashboard formulas.
+
+## 11. Balance-only accounts and portfolio groups
+
+NPS and EPS are BALANCE_ONLY accounts. They have balance snapshots rather than security transactions in the main portfolio. Their latest snapshot contributes to retirement balance and net worth, not the security portfolio valuation.
+
+The schema also contains portfolio groups and portfolio group members. Inspect their actual DDL before changing group membership or aggregation logic.
+
+## 12. Inspecting the live schema
+
+Use the following read-only catalog queries before making a database change.
+
+List tables:
+
+~~~sql
+SELECT table_schema, table_name
+FROM information_schema.tables
+WHERE table_schema = 'public'
+  AND table_type = 'BASE TABLE'
+ORDER BY table_name;
+~~~
+
+Inspect columns for one table:
+
+~~~sql
+SELECT
+    column_name,
+    data_type,
+    character_maximum_length,
+    numeric_precision,
+    numeric_scale,
+    is_nullable,
+    column_default
+FROM information_schema.columns
+WHERE table_schema = 'public'
+  AND table_name = 'account_bank_balance_history'
+ORDER BY ordinal_position;
+~~~
+
+Inspect function signatures, owners and complete definitions:
+
+~~~sql
+SELECT
+    p.oid::regprocedure AS function_signature,
+    pg_get_userbyid(p.proowner) AS owner,
+    pg_get_functiondef(p.oid) AS definition
+FROM pg_proc AS p
+JOIN pg_namespace AS n ON n.oid = p.pronamespace
+WHERE n.nspname = 'public'
+  AND p.proname IN (
+      'get_account_valuation_as_of_date',
+      'get_total_portfolio_valuation_as_of_date',
+      'get_account_bank_balance_as_of_date',
+      'get_account_wallet_cash_as_of_date'
+  )
+ORDER BY p.proname;
+~~~
+
+Check the current application role and database:
+
+~~~sql
+SELECT current_user, current_database();
+~~~
+
+Use the DATABASE_URL from .env but never print the connection string itself.
+
+## 13. Migration inventory at the current checkpoint
+
+The following incremental migrations are present in the repository at the documented checkpoint:
+
+| Migration | Purpose |
+|---|---|
+| 20261206_add_account_funding_model.sql | Add constrained broker funding model to accounts |
+| 20261206_set_broker_funding_models.sql | Configure Zerodha/INDmoney as WALLET and Paytm Money as DIRECT_BANK |
+| 20261206_add_direct_bank_xirr_flows.sql | Include DIRECT_BANK broker BUY/SELL settlement flows in account and total portfolio XIRR |
+| 20261206_use_wallet_history_in_valuations.sql | Use wallet history for date-based account and total portfolio valuation |
+| 20261206_add_bank_balance_history.sql | Create bank snapshot history and bank as-of-date helper |
+| 20261206_use_bank_balance_history_in_valuations.sql | Wire bank history helper into account and total portfolio valuation |
+
+These migration files are part of the source-controlled deployment history. Keep them even after successful application. Do not apply them again blindly; inspect the current schema/function definitions and migration state first.
