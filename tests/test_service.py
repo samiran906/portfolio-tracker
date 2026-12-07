@@ -226,6 +226,21 @@ class MarketDataServiceTests(unittest.TestCase):
         self.assertIn("NSE offline", result.fallback_reason)
         self.storage.save_quote.assert_called_once_with(1, quote)
 
+    def test_zerodha_sgb_quote_does_not_fall_back_to_yahoo(self):
+        security = self.zerodha_security(
+            symbol="SGBFEB32IV",
+            broker_symbol="SGBFEB32IV",
+        )
+        self.nse.get_latest_quote.side_effect = MarketDataError("NSE offline")
+
+        result = self.service.refresh_quote_result(security)
+
+        self.assertEqual(result.status, "failed")
+        self.assertIn("SGB SGBFEB32IV", result.error)
+        self.assertIn("fallback is not supported", result.error)
+        self.yahoo.get_latest_quote.assert_not_called()
+        self.storage.save_quote.assert_not_called()
+
     def test_zerodha_quote_adds_ns_for_unsuffixed_symbol(self):
         security = self.zerodha_security(
             symbol="ITC",
@@ -468,6 +483,20 @@ class StructuredRefreshResultTests(unittest.TestCase):
         self.assertEqual(result.status, "failed")
         self.assertIn("offline", result.error)
         self.storage.save_quote.assert_not_called()
+
+    def test_quote_with_older_timestamp_is_reported_as_no_data(self):
+        self.yahoo.get_latest_quote.return_value = MarketQuote(
+            price=Decimal("100"),
+            quote_time=datetime(2026, 10, 27, tzinfo=timezone.utc),
+            currency="USD",
+        )
+        self.storage.save_quote.return_value = False
+
+        result = self.service.refresh_quote_result(self.security)
+
+        self.assertEqual(result.status, "no_data")
+        self.assertEqual(result.records_written, 0)
+        self.assertEqual(result.provider, "Yahoo Finance")
 
     def test_invalid_security_id_is_reported_without_raising(self):
         security = {**self.security, "security_id": "not-an-id"}

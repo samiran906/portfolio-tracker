@@ -279,8 +279,6 @@ class MarketDataService:
             )
             return quote, "Yahoo Finance", None
 
-        nse_error = None
-
         try:
             quote = self.nse.get_latest_quote(
                 route["nse_symbol"],
@@ -289,6 +287,14 @@ class MarketDataService:
             )
             return quote, "NSE", None
         except Exception as exc:
+            # SGB quotes are not reliably available from Yahoo Finance. Keep
+            # the last successful NSE quote rather than trying an invalid
+            # cross-provider fallback.
+            if route["series"] == "GB":
+                raise MarketDataError(
+                    f"NSE quote failed for SGB {route['nse_symbol']}; "
+                    "Yahoo Finance fallback is not supported"
+                ) from exc
             nse_error = str(exc)
 
         try:
@@ -311,13 +317,13 @@ class MarketDataService:
                 raise ValueError("security_id must be positive")
 
             quote, provider, fallback_reason = self._fetch_quote(security)
-            self.storage.save_quote(security_id, quote)
+            saved = self.storage.save_quote(security_id, quote)
 
             return RefreshResult(
                 security_id=security_id,
                 operation="quote",
-                status="success",
-                records_written=1,
+                status="success" if saved else "no_data",
+                records_written=1 if saved else 0,
                 provider=provider,
                 fallback_reason=fallback_reason,
             )

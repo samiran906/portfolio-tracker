@@ -159,6 +159,37 @@ The live dashboard payload previously showed valuation date 4 December 2026. The
 
 This is not a failed save. It is a mismatch between the dashboard's historical valuation date and the user's expectation of a current overview. The recommended next design is to introduce a separate current-valuation path while preserving the historical functions. Do not solve this by weakening the historical as-of-date rules.
 
+### Current uncommitted implementation — quote integrity Phase 1
+
+The following code changes have been implemented in the local working tree
+and verified by the full Python unittest suite:
+
+- `market_data/storage.py`: `save_quote()` only inserts or updates a quote
+  when its `quote_time` is strictly newer than the stored quote.
+- Equal or older quote timestamps are rejected by the PostgreSQL upsert.
+- `save_quote()` returns a boolean indicating whether a row was inserted
+  or updated.
+- `market_data/service.py`: a rejected stale quote is reported as
+  `no_data`, with zero records written.
+- Zerodha Sovereign Gold Bond (SGB) quote failures do not fall back to
+  Yahoo Finance.
+- Historical daily-price storage and history-fetch behaviour are unchanged.
+
+Verification:
+- Full test suite: 162 tests passed.
+- `git diff --check`: passed.
+- Four tracked files are modified:
+  `market_data/storage.py`, `market_data/service.py`,
+  `tests/test_storage.py`, and `tests/test_service.py`.
+
+This is a local implementation checkpoint, not a deployment checkpoint.
+The changes have not been committed or pushed. No database migration has
+been applied and Flask has not been restarted.
+
+The separate current-valuation path, shared quote-refresh worker, active
+viewer tracking and browser SSE updates remain future work. Do not describe
+those features as implemented.
+
 ## 6. Safe development workflow
 
 Connect to the server, then:
@@ -244,11 +275,12 @@ sudo systemctl status portfolio_flask.service --no-pager
 - [DATABASE_ARCHITECTURE.md](DATABASE_ARCHITECTURE.md): entities, tables, relationships, currencies, histories and permissions.
 - [VALUATION_DESIGN.md](VALUATION_DESIGN.md): historical valuation, cash treatment, XIRR, dashboard calculations and the proposed current valuation separation.
 - [DEVELOPMENT_LOG.md](DEVELOPMENT_LOG.md): chronological record of important changes, migrations, tests, deployment checkpoints and pending work.
+- [DEVELOPMENT_WORKFLOW.md](DEVELOPMENT_WORKFLOW.md): agreed GitHub-first source review, SSH editing, testing, Git safety and approval workflow.
 
 ### Starting a new ChatGPT conversation
 
-Ask the assistant to read all four documents in the repository's docs folder before making recommendations or changes. Then ask it to inspect the current Git state and relevant source files. Documentation is a handover, not proof that the current checkout or database has not changed since the last update.
+Ask the assistant to read all five documents in the repository's docs folder before making recommendations or changes. Then ask it to inspect the current Git state and relevant source files. Documentation is a handover, not proof that the current checkout or database has not changed since the last update.
 
 A useful opening instruction is:
 
-> Read docs/PROJECT_CONTEXT.md, docs/DATABASE_ARCHITECTURE.md, docs/VALUATION_DESIGN.md and docs/DEVELOPMENT_LOG.md first. Treat them as the project handover, verify the current Git status and inspect the actual source/SQL before proposing changes. Follow the safety rules in PROJECT_CONTEXT.md. Do not assume that documented future work has already been implemented.
+> Read docs/PROJECT_CONTEXT.md, docs/DATABASE_ARCHITECTURE.md, docs/VALUATION_DESIGN.md, docs/DEVELOPMENT_LOG.md and docs/DEVELOPMENT_WORKFLOW.md first. Treat them as the project handover, verify the current Git status and inspect the actual source/SQL before proposing changes. Follow the safety rules in PROJECT_CONTEXT.md and DEVELOPMENT_WORKFLOW.md. Do not assume that documented future work has already been implemented.

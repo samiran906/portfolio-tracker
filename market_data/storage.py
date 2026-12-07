@@ -133,8 +133,13 @@ class MarketDataStorage:
 
         return len(values)
 
-    def save_quote(self, security_id: int, quote: MarketQuote) -> None:
-        """Upsert the latest quote without touching historical daily prices."""
+    def save_quote(self, security_id: int, quote: MarketQuote) -> bool:
+        """Save a quote only when it is newer than the stored quote.
+
+        Returns True when an insert/update occurred, or False when the stored
+        quote has an equal or later market timestamp. Historical daily prices
+        are never modified by this operation.
+        """
         if security_id <= 0:
             raise ValueError("security_id must be positive")
 
@@ -161,6 +166,7 @@ class MarketDataStorage:
                 previous_close = EXCLUDED.previous_close,
                 currency = EXCLUDED.currency,
                 updated_at = NOW()
+            WHERE EXCLUDED.quote_time > security_quotes.quote_time
         """
 
         values = (
@@ -177,3 +183,4 @@ class MarketDataStorage:
         with self._connection_factory() as connection:
             with connection.cursor() as cursor:
                 cursor.execute(sql, values)
+                return cursor.rowcount == 1

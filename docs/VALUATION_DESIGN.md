@@ -315,6 +315,43 @@ The database has:
 
 The current dashboard valuation still uses the historical daily-price path. A streaming market-data provider and a 60-second dashboard refresh have not yet been implemented.
 
+### Phase 1 — latest quote-cache integrity
+
+The first quote-integrity changes are implemented in the local working tree.
+They protect the existing `security_quotes` latest-quote cache; they do not
+implement a live quote feed or current dashboard valuation.
+
+The storage upsert now applies this timestamp condition:
+
+~~~sql
+WHERE EXCLUDED.quote_time > security_quotes.quote_time
+~~~
+
+Consequences:
+
+- A quote is inserted when no quote exists for that security.
+- An incoming quote updates the stored quote only when its market timestamp
+  is strictly newer.
+- An equal or older timestamp does not overwrite the stored quote.
+- `save_quote()` returns `True` when PostgreSQL inserts or updates a row,
+  and `False` when the timestamp guard rejects the incoming quote.
+- The service reports a rejected quote as `no_data`, with zero records written.
+- Historical `security_prices` rows are not modified by quote refreshes.
+
+For Zerodha SGB instruments, an NSE quote failure is reported as a failure
+without attempting a Yahoo Finance quote fallback. The existing historical
+price-fetch path has not been changed by this Phase 1 restriction.
+
+Verification at the local implementation checkpoint:
+- Full Python unittest suite: 162 tests passed.
+- Storage tests cover newer, older and equal quote timestamps.
+- Service tests cover SGB fallback prevention and stale-quote reporting.
+- No database schema migration was required for this change.
+
+The changes are not yet committed, pushed or deployed. This section does not
+mean that the current valuation endpoint, shared polling worker, viewer
+leases, SSE endpoint or browser refresh has been implemented.
+
 Candidate provider directions discussed (not selected or integrated):
 - Zerodha Kite Connect for Indian listed shares and ETFs.
 - A market-data provider such as Twelve Data for US-listed holdings (MSFT and VOO).

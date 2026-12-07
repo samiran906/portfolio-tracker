@@ -48,24 +48,54 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(values[0][0], 7)
         self.assertEqual(values[0][1], date(2026, 10, 26))
 
-    def test_quote_upsert_does_not_write_daily_history(self):
-        quote = MarketQuote(
+    def make_quote(self, quote_time):
+        return MarketQuote(
             price=Decimal("200.25"),
-            quote_time=datetime(2026, 10, 27, 14, 0, tzinfo=timezone.utc),
+            quote_time=quote_time,
             currency="USD",
             previous_close=Decimal("198.50"),
         )
 
-        self.storage.save_quote(9, quote)
+    def test_quote_upsert_accepts_newer_quote_and_does_not_write_history(self):
+        self.cursor.rowcount = 1
+        quote = self.make_quote(
+            datetime(2026, 10, 27, 14, 0, tzinfo=timezone.utc)
+        )
 
+        saved = self.storage.save_quote(9, quote)
+
+        self.assertTrue(saved)
         self.cursor.execute.assert_called_once()
         sql, values = self.cursor.execute.call_args.args
         self.assertIn("ON CONFLICT (security_id)", sql)
-        self.assertIn("quote_time", sql)
+        self.assertIn(
+            "WHERE EXCLUDED.quote_time > security_quotes.quote_time", sql
+        )
         self.assertIn("updated_at = NOW()", sql)
         self.assertNotIn("security_prices", sql)
         self.assertEqual(values[0], 9)
         self.assertEqual(values[1], Decimal("200.25"))
+
+    def test_quote_upsert_rejects_older_quote(self):
+        self.cursor.rowcount = 0
+        quote = self.make_quote(
+            datetime(2026, 10, 27, 13, 59, tzinfo=timezone.utc)
+        )
+
+        saved = self.storage.save_quote(9, quote)
+
+        self.assertFalse(saved)
+        self.cursor.execute.assert_called_once()
+
+    def test_quote_upsert_rejects_equal_timestamp(self):
+        self.cursor.rowcount = 0
+        quote = self.make_quote(
+            datetime(2026, 10, 27, 14, 0, tzinfo=timezone.utc)
+        )
+
+        saved = self.storage.save_quote(9, quote)
+
+        self.assertFalse(saved)
 
     def test_rejects_invalid_security_id(self):
         with self.assertRaises(ValueError):

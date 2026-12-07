@@ -321,3 +321,50 @@ Update this log after each meaningful feature or schema change. Include:
 - Remaining limitations or follow-up work.
 
 Do not turn proposals into completed changes. Label every future item as proposed/planned until implemented and verified.
+
+
+## 13. 7 December 2026 — Phase 1 quote-cache integrity
+
+### Requirement
+
+Prevent a delayed or out-of-order provider response from replacing a newer
+quote already stored for a security. Avoid using an inappropriate Yahoo
+Finance quote fallback for Zerodha Sovereign Gold Bonds.
+
+### Implementation
+
+Files changed in the local working tree:
+
+- `market_data/storage.py`
+  - `save_quote()` now returns a boolean.
+  - The `security_quotes` upsert updates only when the incoming
+    `quote_time` is strictly newer than the stored timestamp.
+  - Equal and older timestamps are rejected.
+  - Historical `security_prices` records are not changed.
+- `market_data/service.py`
+  - A quote rejected by storage is returned as `no_data`, with zero
+    records written.
+  - An NSE quote failure for an SGB does not trigger Yahoo Finance fallback.
+- `tests/test_storage.py`
+  - Added coverage for accepting newer quotes and rejecting older/equal
+    timestamps.
+- `tests/test_service.py`
+  - Added coverage for SGB fallback prevention and stale-quote reporting.
+
+### Verification
+
+- Full test suite: 162 tests passed.
+- `git diff --check`: passed.
+- Four tracked files modified.
+- No database migration applied.
+- Flask service not restarted.
+- No commit or push performed.
+
+### Scope and remaining work
+
+This change protects the latest quote cache only. It does not implement
+the separate current valuation path, a shared quote-refresh worker, active
+viewer leases, SSE delivery or automatic browser refresh.
+
+The implementation remains local and uncommitted pending review and
+explicit approval.
