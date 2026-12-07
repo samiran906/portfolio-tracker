@@ -45,6 +45,7 @@
                     <th>Name</th>
                     <th>Type</th>
                     <th>Currency</th>
+                    <th>Funding</th>
                     <th>Role</th>
                     <th>Status</th>
                     <th>Actions</th>
@@ -53,7 +54,7 @@
 
             <tbody id="management-accounts-body">
                 <tr>
-                    <td colspan="6" class="muted">
+                    <td colspan="7" class="muted">
                         Loading accounts...
                     </td>
                 </tr>
@@ -120,6 +121,18 @@
                     >
                 </div>
 
+
+                <div class="form-field hidden" id="account-funding-model-field">
+                    <label for="account-funding-model">Broker Funding Model</label>
+                    <select id="account-funding-model">
+                        <option value="WALLET">Wallet-funded</option>
+                        <option value="DIRECT_BANK">Direct bank debit</option>
+                    </select>
+                    <small>
+                        Choose whether purchases use broker wallet cash or debit
+                        an external bank account directly.
+                    </small>
+                </div>
 
                 <div class="form-field">
                     <label for="account-role">Portfolio Role</label>

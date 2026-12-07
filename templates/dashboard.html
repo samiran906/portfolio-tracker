@@ -3,83 +3,89 @@
 {% block title %}Dashboard - Portfolio Tracker{% endblock %}
 
 {% block stylesheets %}
-<link
-    rel="stylesheet"
-    href="{{ url_for('static', filename='css/dashboard.css') }}"
->
+<link rel="stylesheet" href="{{ url_for('static', filename='css/dashboard.css') }}">
 {% endblock %}
 
 {% block content %}
-
 <div id="dashboard-view" class="view">
 
-    <section class="summary-grid">
+    <section class="net-worth-card" aria-label="Net worth summary">
+        <div class="net-worth-heading">
+            <div>
+                <span class="eyebrow">Your total net worth</span>
+                <h2 id="net-worth">—</h2>
+                <span class="net-worth-caption">Portfolio value + retirement savings</span>
+            </div>
+            <div class="net-worth-change">
+                <span class="metric-label">Change since previous valuation</span>
+                <strong id="net-worth-daily-change">—</strong>
+                <span id="net-worth-daily-percent">—</span>
+            </div>
+        </div>
+        <div class="net-worth-footer">
+            <span>Valuation date</span>
+            <strong id="overview-valuation-date">—</strong>
+        </div>
+    </section>
 
-        <article class="summary-card primary-card">
+    <section class="overview-grid" aria-label="Portfolio overview">
+
+        <article class="metric-card">
             <span class="card-label">Portfolio Value</span>
             <strong id="portfolio-value">—</strong>
-            <span class="card-subtext">
-                Total portfolio including cash
-            </span>
+            <span class="card-subtext">All portfolio accounts, including cash</span>
         </article>
 
-        <article class="summary-card">
-            <span class="card-label">Invested Cost</span>
-            <strong id="cost-value">—</strong>
-            <span class="card-subtext">
-                Cost basis
-            </span>
+        <article class="metric-card">
+            <span class="card-label">Invested Capital</span>
+            <strong id="invested-capital">—</strong>
+            <span class="card-subtext">Net external contributions</span>
         </article>
 
-        <article class="summary-card">
-            <span class="card-label">Securities</span>
-            <strong id="securities-value">—</strong>
-            <span class="card-subtext">
-                Current market value
-            </span>
+        <article class="metric-card">
+            <span class="card-label">Portfolio Return</span>
+            <strong id="portfolio-return">—</strong>
+            <span class="card-subtext" id="portfolio-return-percent">—</span>
         </article>
 
-        <article class="summary-card">
-            <span class="card-label">Cash</span>
-            <strong id="cash-value">—</strong>
-            <span class="card-subtext">
-                Available account cash
-            </span>
-        </article>
-
-        <article class="summary-card">
-            <span class="card-label">Unrealized P&amp;L</span>
-            <strong id="pnl-value">—</strong>
-            <span class="card-subtext" id="pnl-percent">—</span>
-        </article>
-
-        <article class="summary-card">
+        <article class="metric-card">
             <span class="card-label">Portfolio XIRR</span>
-            <strong id="xirr-value">—</strong>
-            <span class="card-subtext">
-                Annualized return
-            </span>
+            <strong id="portfolio-xirr">—</strong>
+            <span class="card-subtext">Annualized portfolio return</span>
+        </article>
+
+        <article class="metric-card">
+            <span class="card-label">Retirement Balance</span>
+            <strong id="retirement-balance">—</strong>
+            <span class="card-subtext">NPS + EPS recorded balances</span>
+            <span class="metric-detail" id="retirement-daily-change">Daily change: —</span>
+        </article>
+
+        <article class="metric-card">
+            <span class="card-label">Emergency Fund</span>
+            <strong id="emergency-fund">—</strong>
+            <span class="card-subtext">Bank cash + debt investments (part of Net Worth)</span>
+            <span class="metric-detail" id="emergency-fund-detail">—</span>
         </article>
 
     </section>
 
-
     <section class="section">
-
         <div class="section-header">
             <div>
                 <h2>Accounts</h2>
-                <p>Investment values and recorded retirement balances</p>
+                <p>Investment accounts and recorded retirement balances</p>
             </div>
         </div>
 
         <div class="table-wrap">
-            <table>
-
+            <table class="dashboard-table accounts-table">
                 <thead>
                     <tr>
                         <th>Account</th>
                         <th>Account Value</th>
+                        <th>Daily Change</th>
+                        <th>Daily Change %</th>
                         <th>Securities</th>
                         <th>Cash</th>
                         <th>P&amp;L</th>
@@ -87,17 +93,12 @@
                         <th>XIRR</th>
                     </tr>
                 </thead>
-
                 <tbody id="accounts-body"></tbody>
-
             </table>
         </div>
-
     </section>
 
-
     <section class="section">
-
         <div class="section-header">
             <div>
                 <h2>Classifications</h2>
@@ -106,8 +107,7 @@
         </div>
 
         <div class="table-wrap">
-
-            <table>
+            <table class="dashboard-table">
                 <colgroup>
                     <col class="classification-name">
                     <col class="classification-value">
@@ -115,7 +115,6 @@
                     <col class="classification-percent">
                     <col class="classification-xirr">
                 </colgroup>
-
                 <thead>
                     <tr>
                         <th>Classification</th>
@@ -125,28 +124,29 @@
                         <th>XIRR</th>
                     </tr>
                 </thead>
-
                 <tbody id="classifications-body"></tbody>
             </table>
-
         </div>
-
     </section>
 
     <section class="section holdings-section">
-
         <div class="section-header">
             <div>
                 <h2>Holdings</h2>
-                <p>Current securities held across the portfolio</p>
+                <p>Current securities held across your broker accounts</p>
             </div>
-
             <span class="record-count" id="holdings-count">—</span>
         </div>
 
-        <div class="table-wrap">
-            <table>
+        <div class="holdings-tabs" role="tablist" aria-label="Filter holdings by account">
+            <button type="button" class="holdings-tab active" data-account="all" role="tab" aria-selected="true">All</button>
+            <button type="button" class="holdings-tab" data-account="Zerodha" role="tab" aria-selected="false">Zerodha</button>
+            <button type="button" class="holdings-tab" data-account="Paytm Money" role="tab" aria-selected="false">Paytm Money</button>
+            <button type="button" class="holdings-tab" data-account="INDmoney" role="tab" aria-selected="false">INDmoney</button>
+        </div>
 
+        <div class="table-wrap holdings-desktop">
+            <table class="dashboard-table">
                 <thead>
                     <tr>
                         <th>Security</th>
@@ -160,24 +160,16 @@
                         <th>XIRR</th>
                     </tr>
                 </thead>
-
                 <tbody id="holdings-body"></tbody>
-
             </table>
         </div>
 
+        <div id="holdings-cards" class="holdings-mobile" aria-live="polite"></div>
     </section>
 
 </div>
-
 {% endblock %}
 
-
 {% block scripts %}
-
-<script
-    data-cfasync="false"
-    src="{{ url_for('static', filename='js/dashboard.js') }}">
-</script>
-
+<script data-cfasync="false" src="{{ url_for('static', filename='js/dashboard.js') }}"></script>
 {% endblock %}

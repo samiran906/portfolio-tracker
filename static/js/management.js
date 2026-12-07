@@ -7,6 +7,8 @@ const accountName = document.getElementById("account-name");
 const accountType = document.getElementById("account-type");
 const accountCurrency = document.getElementById("account-currency");
 const accountRole = document.getElementById("account-role");
+const accountFundingModel = document.getElementById("account-funding-model");
+const accountFundingModelField = document.getElementById("account-funding-model-field");
 
 const accountFormTitle = document.getElementById("account-form-title");
 const addAccountButton = document.getElementById("add-account-button");
@@ -80,6 +82,24 @@ function accountRoleLabel(value) {
 }
 
 
+function accountFundingModelLabel(value) {
+    if (value === "WALLET") return "Wallet-funded";
+    if (value === "DIRECT_BANK") return "Direct bank";
+    return "—";
+}
+
+
+function syncFundingModelVisibility() {
+    const isBroker = accountType.value === "BROKER";
+    accountFundingModelField.classList.toggle("hidden", !isBroker);
+    accountFundingModel.required = isBroker;
+
+    if (isBroker && !["WALLET", "DIRECT_BANK"].includes(accountFundingModel.value)) {
+        accountFundingModel.value = "WALLET";
+    }
+}
+
+
 function statusLabel(isActive) {
     return isActive ? "Active" : "Inactive";
 }
@@ -90,7 +110,7 @@ function renderAccounts(accounts) {
     if (!accounts.length) {
         accountsBody.innerHTML = `
             <tr>
-                <td colspan="6" class="muted">
+                <td colspan="7" class="muted">
                     No accounts found.
                 </td>
             </tr>
@@ -108,6 +128,8 @@ function renderAccounts(accounts) {
             <td>${escapeHtml(accountTypeLabel(account.account_type))}</td>
 
             <td>${escapeHtml(account.base_currency)}</td>
+
+            <td>${escapeHtml(accountFundingModelLabel(account.funding_model))}</td>
 
             <td>${escapeHtml(accountRoleLabel(account.account_role))}</td>
 
@@ -150,7 +172,7 @@ async function loadAccounts() {
 
     accountsBody.innerHTML = `
         <tr>
-            <td colspan="6" class="muted">
+            <td colspan="7" class="muted">
                 Loading accounts...
             </td>
         </tr>
@@ -623,6 +645,8 @@ function openAddAccountForm() {
     accountId.value = "";
     accountCurrency.value = "INR";
     accountRole.value = "PORTFOLIO";
+    accountFundingModel.value = "WALLET";
+    syncFundingModelVisibility();
 
     accountFormTitle.textContent = "Add Account";
 
@@ -639,6 +663,8 @@ function openEditAccountForm(account) {
     accountType.value = account.account_type;
     accountCurrency.value = account.base_currency;
     accountRole.value = account.account_role;
+    accountFundingModel.value = account.funding_model || "WALLET";
+    syncFundingModelVisibility();
 
     accountFormTitle.textContent = "Edit Account";
 
@@ -656,6 +682,8 @@ function closeAccountForm() {
 
     accountCurrency.value = "INR";
     accountRole.value = "PORTFOLIO";
+    accountFundingModel.value = "WALLET";
+    syncFundingModelVisibility();
 
     accountFormContainer.classList.add("hidden");
 }
@@ -673,7 +701,10 @@ async function saveAccount(event) {
         name: accountName.value.trim(),
         account_type: accountType.value,
         base_currency: accountCurrency.value.trim().toUpperCase(),
-        account_role: accountRole.value
+        account_role: accountRole.value,
+        funding_model: accountType.value === "BROKER"
+            ? accountFundingModel.value
+            : "NOT_APPLICABLE"
     };
 
 
@@ -794,6 +825,8 @@ async function toggleAccount(account) {
                     account_type: account.account_type,
                     base_currency: account.base_currency,
                     account_role: account.account_role,
+                    funding_model: account.funding_model ||
+                        (account.account_type === "BROKER" ? "WALLET" : "NOT_APPLICABLE"),
                     is_active: !account.is_active
                 })
             }
@@ -914,6 +947,8 @@ accountForm.addEventListener(
     "submit",
     saveAccount
 );
+
+accountType.addEventListener("change", syncFundingModelVisibility);
 
 
 accountsBody.addEventListener(

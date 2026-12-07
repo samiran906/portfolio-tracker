@@ -1,92 +1,364 @@
-/* =========================================================
-   Dashboard
-   ========================================================= */
+/* Dashboard overview */
 
-.summary-grid {
-    display: grid;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-    gap: 16px;
+.net-worth-card {
+    padding: 28px 30px 20px;
+    color: #fff;
+    background: #172b4d;
+    border-radius: 18px;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, .12);
 }
 
-.summary-card {
-    min-height: 132px;
+.net-worth-heading {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 24px;
+}
+
+.eyebrow {
+    display: block;
+    color: rgba(255, 255, 255, .72);
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: .04em;
+    text-transform: uppercase;
+}
+
+.net-worth-card h2 {
+    margin: 10px 0 6px;
+    font-size: clamp(32px, 5vw, 46px);
+    line-height: 1.1;
+    letter-spacing: -.035em;
+    overflow-wrap: anywhere;
+}
+
+.net-worth-caption {
+    color: rgba(255, 255, 255, .72);
+    font-size: 14px;
+}
+
+.net-worth-change {
+    min-width: 210px;
+    text-align: right;
+}
+
+.metric-label {
+    display: block;
+    color: rgba(255, 255, 255, .7);
+    font-size: 14px;
+}
+
+.net-worth-change strong {
+    display: block;
+    margin-top: 7px;
+    font-size: 22px;
+}
+
+.net-worth-change > span:last-child {
+    display: block;
+    margin-top: 3px;
+    font-size: 14px;
+}
+
+.net-worth-card .positive {
+    color: #86efac;
+}
+
+.net-worth-card .negative {
+    color: #fca5a5;
+}
+
+.net-worth-footer {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    margin-top: 24px;
+    padding-top: 14px;
+    border-top: 1px solid rgba(255, 255, 255, .16);
+    color: rgba(255, 255, 255, .72);
+    font-size: 14px;
+}
+
+.net-worth-footer strong {
+    color: #fff;
+    font-weight: 600;
+}
+
+.overview-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px;
+    margin-top: 18px;
+}
+
+.metric-card {
+    min-width: 0;
+    min-height: 142px;
     padding: 20px;
     background: var(--surface);
     border: 1px solid var(--border);
-    border-radius: 12px;
+    border-radius: 14px;
     box-shadow: var(--shadow);
 }
 
-.primary-card {
-    border-top: 3px solid var(--accent);
-}
-
-.summary-card strong {
+.metric-card strong {
     display: block;
-    margin-top: 9px;
-    font-size: 24px;
-    line-height: 1.15;
+    margin-top: 10px;
+    font-size: 25px;
+    line-height: 1.2;
     font-weight: 650;
     letter-spacing: -.025em;
     overflow-wrap: anywhere;
 }
 
-.card-subtext {
+.card-subtext,
+.metric-detail {
     display: block;
     margin-top: 9px;
     color: var(--muted);
-    font-size: 12px;
+    font-size: 14px;
+    line-height: 1.4;
+}
+
+.metric-detail {
+    margin-top: 6px;
+    font-size: 13px;
+}
+
+.card-label {
+    font-size: 13px;
 }
 
 .record-count {
     color: var(--muted);
+    font-size: 14px;
+    white-space: nowrap;
+}
+
+.dashboard-table {
+    font-size: 14px;
+}
+
+.dashboard-table thead th {
     font-size: 12px;
+}
+
+.dashboard-table tbody td {
+    padding-top: 14px;
+    padding-bottom: 14px;
+}
+
+.table-note {
+    display: block;
+    margin-top: 4px;
+    color: var(--muted);
+    font-size: 13px;
+    font-weight: 400;
+}
+
+.accounts-table {
+    min-width: 920px;
 }
 
 .holdings-section {
     margin-bottom: 22px;
 }
 
-@media(max-width:1250px) {
+.holdings-tabs {
+    display: flex;
+    gap: 8px;
+    margin: 0 0 18px;
+    overflow-x: auto;
+    padding-bottom: 3px;
+}
 
-    .summary-grid {
-        grid-template-columns: repeat(3, minmax(0, 1fr));
+.holdings-tab {
+    flex: 0 0 auto;
+    padding: 9px 15px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--surface-muted);
+    color: var(--muted-dark);
+    font: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.holdings-tab:hover {
+    border-color: var(--accent);
+}
+
+.holdings-tab.active {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+}
+
+.holdings-desktop {
+    display: block;
+}
+
+.holdings-mobile {
+    display: none;
+}
+
+.empty-holdings {
+    padding: 24px 12px;
+    color: var(--muted);
+    text-align: center;
+    font-size: 14px;
+}
+
+.classification-name { width: 40%; }
+.classification-value { width: 22%; }
+.classification-pnl { width: 18%; }
+.classification-percent { width: 10%; }
+.classification-xirr { width: 10%; }
+
+/* Tablet */
+
+@media (max-width: 1000px) {
+    .overview-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 }
 
-@media(max-width:650px) {
+/* Mobile */
 
-    .summary-grid {
+@media (max-width: 650px) {
+    .net-worth-card {
+        padding: 22px 20px 16px;
+        border-radius: 15px;
+    }
+
+    .net-worth-heading {
+        align-items: flex-start;
+        flex-direction: column;
+        gap: 20px;
+    }
+
+    .net-worth-card h2 {
+        font-size: 34px;
+    }
+
+    .net-worth-change {
+        min-width: 0;
+        text-align: left;
+    }
+
+    .net-worth-change strong {
+        font-size: 20px;
+    }
+
+    .overview-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+        margin-top: 12px;
+    }
+
+    .metric-card {
+        min-height: 132px;
+        padding: 15px 13px;
+        border-radius: 12px;
+    }
+
+    .metric-card strong {
+        font-size: 20px;
+    }
+
+    .card-label {
+        font-size: 12px;
+    }
+
+    .card-subtext,
+    .metric-detail {
+        font-size: 13px;
+    }
+
+    .holdings-desktop {
+        display: none;
+    }
+
+    .holdings-mobile {
+        display: grid;
+        gap: 12px;
+    }
+
+    .holding-card {
+        padding: 15px;
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        background: var(--surface);
+    }
+
+    .holding-card-heading {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 12px;
+        padding-bottom: 13px;
+        border-bottom: 1px solid var(--border);
+    }
+
+    .holding-card-heading h3 {
+        margin: 0;
+        font-size: 16px;
+        line-height: 1.35;
+    }
+
+    .holding-card-heading span {
+        display: block;
+        margin-top: 4px;
+        color: var(--muted);
+        font-size: 13px;
+    }
+
+    .holding-card-heading > strong {
+        font-size: 15px;
+        text-align: right;
+        white-space: nowrap;
+    }
+
+    .holding-card-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 14px 10px;
+        padding-top: 13px;
+    }
+
+    .holding-card-grid span {
+        display: block;
+        color: var(--muted);
+        font-size: 13px;
+    }
+
+    .holding-card-grid strong {
+        display: block;
+        margin-top: 4px;
+        font-size: 14px;
+        overflow-wrap: anywhere;
+    }
+}
+
+@media (max-width: 380px) {
+    .overview-grid {
         grid-template-columns: 1fr 1fr;
     }
-}
 
-@media(max-width:430px) {
-
-    .summary-grid {
-        grid-template-columns: 1fr;
+    .metric-card {
+        padding: 13px 10px;
     }
 
-    .summary-card {
-        min-height: auto;
+    .metric-card strong {
+        font-size: 18px;
     }
-}
-.classification-name {
-    width: 40%;
-}
 
-.classification-value {
-    width: 22%;
-}
+    .holding-card-heading {
+        flex-direction: column;
+    }
 
-.classification-pnl {
-    width: 18%;
-}
-
-.classification-percent {
-    width: 10%;
-}
-
-.classification-xirr {
-    width: 10%;
+    .holding-card-heading > strong {
+        text-align: left;
+    }
 }

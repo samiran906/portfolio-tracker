@@ -109,6 +109,79 @@
     </form>
 </section>
 
+<section class="transactions-panel" id="bank-balance-panel">
+    <div class="transaction-entry-heading">
+        <div>
+            <h3>Current Bank Balance</h3>
+            <p>Record the current balance held in your bank accounts. These balances contribute to Net Worth and Portfolio Value.</p>
+        </div>
+    </div>
+
+    <form id="kotak-bank-balance-form">
+        <h4>Kotak Bank</h4>
+        <div class="transaction-entry-grid">
+            <label>
+                Current balance (INR)
+                <input
+                    id="bank-balance-8"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    required
+                >
+            </label>
+        </div>
+        <p id="bank-balance-8-updated" class="form-hint">No balance recorded yet.</p>
+        <p id="kotak-bank-balance-message" role="status" aria-live="polite"></p>
+        <div class="transaction-entry-actions">
+            <button type="submit" id="save-kotak-bank-balance" class="primary-button">
+                Save Kotak balance
+            </button>
+        </div>
+    </form>
+
+    <hr>
+
+    <form id="sbi-bank-balance-form">
+        <h4>SBI Bank</h4>
+        <div class="transaction-entry-grid">
+            <label>
+                Money saved for Investment in Global Market (INR)
+                <input
+                    id="bank-balance-9-global"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    required
+                >
+            </label>
+            <label>
+                Money saved for investment in Indian Market (INR)
+                <input
+                    id="bank-balance-9-indian"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    required
+                >
+            </label>
+        </div>
+
+        <div class="retirement-total">
+            <span>Total SBI Bank balance</span>
+            <strong id="sbi-bank-balance-total">₹0.00</strong>
+        </div>
+
+        <p id="bank-balance-9-updated" class="form-hint">No balance recorded yet.</p>
+        <p id="sbi-bank-balance-message" role="status" aria-live="polite"></p>
+        <div class="transaction-entry-actions">
+            <button type="submit" id="save-sbi-bank-balance" class="primary-button">
+                Save SBI balance
+            </button>
+        </div>
+    </form>
+</section>
+
 <section class="transactions-panel" id="account-transactions-panel">
     <div class="transaction-entry-heading">
         <div>

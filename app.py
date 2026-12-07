@@ -13,6 +13,7 @@ from psycopg import connect
 from psycopg.rows import dict_row
 
 from market_data.flask_routes import create_market_data_blueprint
+from dashboard_metrics import build_dashboard_overview
 
 
 def _json_safe(value):
@@ -38,6 +39,31 @@ def _json_safe(value):
     return value
 
 
+def _resolve_funding_model(account_type, requested=None):
+    """Validate the funding model for an account."""
+    if not isinstance(account_type, str) or not account_type.strip():
+        raise ValueError("account_type is required")
+
+    normalized_type = account_type.strip().upper()
+    default_model = (
+        "WALLET" if normalized_type == "BROKER"
+        else "NOT_APPLICABLE"
+    )
+    model = str(requested or default_model).strip().upper()
+
+    if normalized_type == "BROKER":
+        if model not in {"WALLET", "DIRECT_BANK"}:
+            raise ValueError(
+                "broker funding_model must be WALLET or DIRECT_BANK"
+            )
+    elif model != "NOT_APPLICABLE":
+        raise ValueError(
+            "non-broker accounts must use NOT_APPLICABLE funding_model"
+        )
+
+    return model
+
+
 def _database_url():
     database_url = os.environ.get("DATABASE_URL")
 
@@ -47,13 +73,13 @@ def _database_url():
     return database_url
 
 
-def _fetch_all(sql):
+def _fetch_all(sql, params=None):
     with connect(
         _database_url(),
         row_factory=dict_row
     ) as connection:
         with connection.cursor() as cursor:
-            cursor.execute(sql)
+            cursor.execute(sql, params or ())
             return cursor.fetchall()
 
 
@@ -236,6 +262,13 @@ def create_app():
         account_role = data.get("account_role")
         is_active = data.get("is_active")
 
+        try:
+            funding_model = _resolve_funding_model(
+                account_type, data.get("funding_model")
+            )
+        except ValueError as error:
+            return jsonify({"error": str(error)}), 400
+
         if (
             not name
             or not account_type
@@ -274,6 +307,7 @@ def create_app():
                     account_type = %s,
                     base_currency = %s,
                     account_role = %s,
+                    funding_model = %s,
                     is_active = %s,
                     updated_at = NOW()
                 WHERE id = %s
@@ -284,6 +318,7 @@ def create_app():
                     base_currency,
                     is_active,
                     account_role,
+                    funding_model,
                     created_at,
                     updated_at;
                 """,
@@ -292,6 +327,7 @@ def create_app():
                     account_type.strip(),
                     base_currency.upper(),
                     account_role,
+                    funding_model,
                     is_active,
                     account_id,
                 ),
@@ -589,6 +625,7 @@ def create_app():
                 base_currency,
                 is_active,
                 account_role,
+                funding_model,
                 created_at,
                 updated_at
             FROM accounts
@@ -606,6 +643,13 @@ def create_app():
         account_type = data.get("account_type")
         base_currency = data.get("base_currency", "INR")
         account_role = data.get("account_role")
+
+        try:
+            funding_model = _resolve_funding_model(
+                account_type, data.get("funding_model")
+            )
+        except ValueError as error:
+            return jsonify({"error": str(error)}), 400
 
         if not name or not account_type or not account_role:
             return jsonify({
@@ -630,9 +674,10 @@ def create_app():
                     account_type,
                     base_currency,
                     is_active,
-                    account_role
+                    account_role,
+                    funding_model
                 )
-                VALUES (%s, %s, %s, TRUE, %s)
+                VALUES (%s, %s, %s, TRUE, %s, %s)
                 RETURNING
                     id,
                     name,
@@ -640,6 +685,7 @@ def create_app():
                     base_currency,
                     is_active,
                     account_role,
+                    funding_model,
                     created_at,
                     updated_at;
                 """,
@@ -648,6 +694,7 @@ def create_app():
                     account_type.strip(),
                     base_currency.upper(),
                     account_role,
+                    funding_model,
                 ),
             )
 
@@ -1424,6 +1471,7 @@ def create_app():
             conditions = [
                 "a.account_role = 'PORTFOLIO'",
                 "a.is_active = TRUE",
+                "COALESCE(a.funding_model, 'NOT_APPLICABLE') <> 'DIRECT_BANK'",
                 "act.transaction_type IN ('DEPOSIT', 'WITHDRAWAL')",
             ]
             params = []
@@ -1550,7 +1598,7 @@ def create_app():
                 with connection.cursor() as cursor:
                     cursor.execute(
                         """
-                        SELECT id, name, base_currency
+                        SELECT id, name, base_currency, funding_model
                         FROM accounts
                         WHERE id = %s
                           AND account_role = 'PORTFOLIO'
@@ -1564,6 +1612,15 @@ def create_app():
                     if account is None:
                         return jsonify({
                             "error": "account must be an active portfolio account"
+                        }), 400
+
+                    if account["funding_model"] == "DIRECT_BANK":
+                        return jsonify({
+                            "error": (
+                                "This broker is funded directly from an external "
+                                "bank account. Record BUY/SELL security transactions "
+                                "instead of account cash transactions."
+                            )
                         }), 400
 
                     cursor.execute(
@@ -1680,7 +1737,7 @@ def create_app():
                 with connection.cursor() as cursor:
                     cursor.execute(
                         """
-                        SELECT id
+                        SELECT id, funding_model
                         FROM accounts
                         WHERE id = %s
                           AND account_role = 'PORTFOLIO'
@@ -1692,6 +1749,13 @@ def create_app():
                     if account is None:
                         raise ValueError(
                             "account must be an active portfolio account"
+                        )
+
+                    if account["funding_model"] == "DIRECT_BANK":
+                        raise ValueError(
+                            "This broker is funded directly from an external "
+                            "bank account. Record BUY/SELL security transactions "
+                            "instead of account cash transactions."
                         )
 
                     cursor.execute(
@@ -1778,6 +1842,203 @@ def create_app():
             app.logger.exception("Failed to delete account transaction")
             return jsonify({
                 "error": "unable to delete account transaction"
+            }), 500
+
+    @app.get("/api/manage/bank-balances")
+    def get_bank_balances():
+        """Return the latest saved balance snapshot for each supported bank."""
+        try:
+            rows = _fetch_all("""
+                SELECT DISTINCT ON (h.account_id)
+                    h.account_id,
+                    a.name AS account_name,
+                    h.balance,
+                    h.global_market_balance,
+                    h.indian_market_balance,
+                    COALESCE(
+                        h.balance,
+                        h.global_market_balance + h.indian_market_balance
+                    ) AS total_balance,
+                    a.base_currency AS currency,
+                    h.balance_date,
+                    h.recorded_at
+                FROM public.account_bank_balance_history AS h
+                JOIN public.accounts AS a ON a.id = h.account_id
+                WHERE a.id IN (8, 9)
+                  AND a.account_type = 'BANK'
+                  AND a.account_role = 'PORTFOLIO'
+                  AND a.is_active = TRUE
+                ORDER BY
+                    h.account_id,
+                    h.balance_date DESC,
+                    h.recorded_at DESC;
+            """)
+
+            return jsonify(_json_safe({"items": rows}))
+
+        except PsycopgError:
+            app.logger.exception("Failed to fetch bank balances")
+            return jsonify({
+                "error": "unable to fetch bank balances"
+            }), 500
+
+    @app.put("/api/manage/bank-balances/<int:account_id>")
+    def update_bank_balance(account_id):
+        """Save a current bank balance snapshot."""
+        from decimal import InvalidOperation
+
+        if account_id not in {8, 9}:
+            return jsonify({
+                "error": "bank balance is supported only for Kotak Bank and SBI Bank"
+            }), 400
+
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            return jsonify({
+                "error": "request body must be a JSON object"
+            }), 400
+
+        def parse_balance(raw_value, field_name):
+            if raw_value is None or raw_value == "":
+                raise ValueError(f"{field_name} is required")
+
+            try:
+                value = Decimal(str(raw_value))
+            except (InvalidOperation, ValueError):
+                raise ValueError(f"{field_name} must be a valid number")
+
+            if not value.is_finite() or value < 0:
+                raise ValueError(
+                    f"{field_name} must be a finite, non-negative number"
+                )
+
+            if value.as_tuple().exponent < -2:
+                raise ValueError(
+                    f"{field_name} can have at most two decimal places"
+                )
+
+            return value
+
+        try:
+            if account_id == 8:
+                if (
+                    "global_market_balance" in payload
+                    or "indian_market_balance" in payload
+                ):
+                    return jsonify({
+                        "error": "Kotak Bank requires a single balance field"
+                    }), 400
+
+                balance = parse_balance(
+                    payload.get("balance"),
+                    "balance"
+                )
+                global_balance = None
+                indian_balance = None
+
+            else:
+                if "balance" in payload:
+                    return jsonify({
+                        "error": "SBI Bank requires separate global and Indian market balances"
+                    }), 400
+
+                balance = None
+                global_balance = parse_balance(
+                    payload.get("global_market_balance"),
+                    "global_market_balance"
+                )
+                indian_balance = parse_balance(
+                    payload.get("indian_market_balance"),
+                    "indian_market_balance"
+                )
+
+        except ValueError as error:
+            return jsonify({"error": str(error)}), 400
+
+        try:
+            with connect(
+                _database_url(), row_factory=dict_row
+            ) as connection:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """
+                        WITH saved AS (
+                            INSERT INTO public.account_bank_balance_history AS h (
+                                account_id,
+                                balance_date,
+                                balance,
+                                global_market_balance,
+                                indian_market_balance,
+                                recorded_at
+                            )
+                            SELECT
+                                a.id,
+                                (NOW() AT TIME ZONE 'Asia/Kolkata')::DATE,
+                                %s,
+                                %s,
+                                %s,
+                                NOW()
+                            FROM public.accounts AS a
+                            WHERE a.id = %s
+                              AND a.account_type = 'BANK'
+                              AND a.account_role = 'PORTFOLIO'
+                              AND a.is_active = TRUE
+                            ON CONFLICT (account_id, balance_date)
+                            DO UPDATE SET
+                                balance = EXCLUDED.balance,
+                                global_market_balance =
+                                    EXCLUDED.global_market_balance,
+                                indian_market_balance =
+                                    EXCLUDED.indian_market_balance,
+                                recorded_at = NOW()
+                            RETURNING
+                                h.account_id,
+                                h.balance_date,
+                                h.balance,
+                                h.global_market_balance,
+                                h.indian_market_balance,
+                                h.recorded_at
+                        )
+                        SELECT
+                            s.account_id,
+                            a.name AS account_name,
+                            s.balance,
+                            s.global_market_balance,
+                            s.indian_market_balance,
+                            COALESCE(
+                                s.balance,
+                                s.global_market_balance
+                                    + s.indian_market_balance
+                            ) AS total_balance,
+                            a.base_currency AS currency,
+                            s.balance_date,
+                            s.recorded_at
+                        FROM saved AS s
+                        JOIN public.accounts AS a ON a.id = s.account_id;
+                        """,
+                        (
+                            balance,
+                            global_balance,
+                            indian_balance,
+                            account_id,
+                        ),
+                    )
+                    row = cursor.fetchone()
+
+            if row is None:
+                return jsonify({
+                    "error": "bank account not found, inactive, or not configured as a portfolio bank account"
+                }), 404
+
+            return jsonify({
+                "message": "bank balance saved",
+                "item": _json_safe(row),
+            })
+
+        except PsycopgError:
+            app.logger.exception("Failed to save bank balance")
+            return jsonify({
+                "error": "unable to save bank balance"
             }), 500
 
     @app.get("/api/manage/wallet-cash")
@@ -2828,13 +3089,15 @@ def create_app():
                 SELECT balance, balance_date
                 FROM account_balance_snapshots
                 WHERE account_id = ac.id
+                  AND balance_date <= %s
                 ORDER BY balance_date DESC
                 LIMIT 1
             ) s ON TRUE
             WHERE ac.account_role = 'BALANCE_ONLY'
               AND ac.is_active = TRUE
             ORDER BY ac.id;
-            """
+            """,
+            (portfolio["valuation_date"],),
         )
 
         for account in balance_accounts:
@@ -2880,8 +3143,15 @@ def create_app():
             """
         )
 
+        overview = build_dashboard_overview(
+            _fetch_one,
+            portfolio,
+            accounts,
+        )
+
         return jsonify(
             _json_safe({
+                "overview": overview,
                 "portfolio": portfolio,
                 "accounts": accounts,
                 "classifications": classifications,

@@ -5,7 +5,8 @@
     const API = {
         accounts: "/api/manage/accounts",
         transactions: "/api/manage/account-transactions",
-        walletCash: "/api/manage/wallet-cash"
+        walletCash: "/api/manage/wallet-cash",
+        bankBalances: "/api/manage/bank-balances"
     };
 
     const $ = (id) => document.getElementById(id);
@@ -90,7 +91,8 @@
     function portfolioAccounts() {
         return accounts.filter((account) =>
             account.account_role === "PORTFOLIO" &&
-            (account.is_active === true || account.is_active === 1)
+            (account.is_active === true || account.is_active === 1) &&
+            account.funding_model !== "DIRECT_BANK"
         );
     }
 
@@ -182,6 +184,184 @@
                 true
             );
             await loadWalletCash();
+        } finally {
+            button.disabled = false;
+        }
+    }
+
+
+    function formatBankBalanceDate(value) {
+        if (!value) return "No balance recorded yet.";
+
+        const datePart = String(value).slice(0, 10);
+        const date = new Date(`${datePart}T00:00:00`);
+
+        if (Number.isNaN(date.getTime())) {
+            return `Last updated: ${datePart}`;
+        }
+
+        return `Last updated: ${date.toLocaleDateString("en-IN", {
+            day: "2-digit",
+            month: "short",
+            year: "numeric"
+        })}`;
+    }
+
+    function updateSbiBankBalanceTotal() {
+        const globalInput = $("bank-balance-9-global");
+        const indianInput = $("bank-balance-9-indian");
+        const totalElement = $("sbi-bank-balance-total");
+
+        if (!globalInput || !indianInput || !totalElement) return;
+
+        const globalValue = Number(globalInput.value || 0);
+        const indianValue = Number(indianInput.value || 0);
+        const total = globalValue + indianValue;
+
+        totalElement.textContent = new Intl.NumberFormat("en-IN", {
+            style: "currency",
+            currency: "INR",
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2
+        }).format(total);
+    }
+
+    function validateBankBalance(input, label) {
+        const raw = input?.value?.trim() ?? "";
+        const value = Number(raw);
+
+        if (raw === "" || !Number.isFinite(value) || value < 0 ||
+            Math.abs(value * 100 - Math.round(value * 100)) > 1e-8) {
+            throw new Error(
+                `${label} must be a valid non-negative amount with at most two decimal places.`
+            );
+        }
+
+        return value;
+    }
+
+    async function loadBankBalances() {
+        try {
+            const result = await request(API.bankBalances);
+            const rows = Array.isArray(result.items) ? result.items : [];
+
+            const kotak = rows.find(row => Number(row.account_id) === 8);
+            const sbi = rows.find(row => Number(row.account_id) === 9);
+
+            if (kotak) {
+                $("bank-balance-8").value =
+                    kotak.balance == null ? "" : Number(kotak.balance).toFixed(2);
+                $("bank-balance-8-updated").textContent =
+                    formatBankBalanceDate(kotak.balance_date);
+            } else {
+                $("bank-balance-8").value = "";
+                $("bank-balance-8-updated").textContent =
+                    "No balance recorded yet.";
+            }
+
+            if (sbi) {
+                $("bank-balance-9-global").value =
+                    sbi.global_market_balance == null
+                        ? "" : Number(sbi.global_market_balance).toFixed(2);
+                $("bank-balance-9-indian").value =
+                    sbi.indian_market_balance == null
+                        ? "" : Number(sbi.indian_market_balance).toFixed(2);
+                $("bank-balance-9-updated").textContent =
+                    formatBankBalanceDate(sbi.balance_date);
+            } else {
+                $("bank-balance-9-global").value = "";
+                $("bank-balance-9-indian").value = "";
+                $("bank-balance-9-updated").textContent =
+                    "No balance recorded yet.";
+            }
+
+            updateSbiBankBalanceTotal();
+        } catch (error) {
+            showMessage(
+                "kotak-bank-balance-message",
+                `Could not load Kotak balance: ${error.message}`,
+                true
+            );
+            showMessage(
+                "sbi-bank-balance-message",
+                `Could not load SBI balance: ${error.message}`,
+                true
+            );
+        }
+    }
+
+    async function saveKotakBankBalance(event) {
+        event.preventDefault();
+
+        const button = $("save-kotak-bank-balance");
+
+        try {
+            const balance = validateBankBalance(
+                $("bank-balance-8"),
+                "Kotak balance"
+            );
+
+            button.disabled = true;
+            showMessage("kotak-bank-balance-message", "Saving Kotak balance...");
+
+            await request(`${API.bankBalances}/8`, {
+                method: "PUT",
+                body: JSON.stringify({ balance })
+            });
+
+            await loadBankBalances();
+            showMessage(
+                "kotak-bank-balance-message",
+                "Kotak Bank balance saved successfully."
+            );
+        } catch (error) {
+            showMessage(
+                "kotak-bank-balance-message",
+                `Could not save Kotak balance: ${error.message}`,
+                true
+            );
+        } finally {
+            button.disabled = false;
+        }
+    }
+
+    async function saveSbiBankBalance(event) {
+        event.preventDefault();
+
+        const button = $("save-sbi-bank-balance");
+
+        try {
+            const globalBalance = validateBankBalance(
+                $("bank-balance-9-global"),
+                "Global Market allocation"
+            );
+            const indianBalance = validateBankBalance(
+                $("bank-balance-9-indian"),
+                "Indian Market allocation"
+            );
+
+            button.disabled = true;
+            showMessage("sbi-bank-balance-message", "Saving SBI balance...");
+
+            await request(`${API.bankBalances}/9`, {
+                method: "PUT",
+                body: JSON.stringify({
+                    global_market_balance: globalBalance,
+                    indian_market_balance: indianBalance
+                })
+            });
+
+            await loadBankBalances();
+            showMessage(
+                "sbi-bank-balance-message",
+                "SBI Bank balance saved successfully."
+            );
+        } catch (error) {
+            showMessage(
+                "sbi-bank-balance-message",
+                `Could not save SBI balance: ${error.message}`,
+                true
+            );
         } finally {
             button.disabled = false;
         }
@@ -384,6 +564,12 @@
     }
 
     $("wallet-cash-form").addEventListener("submit", saveWalletCash);
+    $("kotak-bank-balance-form").addEventListener("submit", saveKotakBankBalance);
+    $("sbi-bank-balance-form").addEventListener("submit", saveSbiBankBalance);
+
+    $("bank-balance-9-global").addEventListener("input", updateSbiBankBalanceTotal);
+    $("bank-balance-9-indian").addEventListener("input", updateSbiBankBalanceTotal);
+
     form.addEventListener("submit", saveTransaction);
 
     $("toggle-account-transaction-form").addEventListener("click", openNewForm);
@@ -433,6 +619,7 @@
         }
 
         await loadWalletCash();
+        await loadBankBalances();
         await loadTransactions();
     }
 
