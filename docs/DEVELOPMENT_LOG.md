@@ -1,6 +1,6 @@
 # Portfolio Tracker — Development Log
 
-**Last updated:** 7 December 2026 (Asia/Kolkata)
+**Last updated:** 8 December 2026 (Asia/Kolkata)
 
 This is a chronological record of significant project decisions, database changes, tests and deployment checkpoints. It is not a substitute for Git history or the SQL migration files. Use it to understand why a change was made and what remains to be done.
 
@@ -323,7 +323,7 @@ Update this log after each meaningful feature or schema change. Include:
 Do not turn proposals into completed changes. Label every future item as proposed/planned until implemented and verified.
 
 
-## 13. 7 December 2026 — Phase 1 quote-cache integrity
+## 13. 8 December 2026 — Phase 1 quote-cache integrity
 
 ### Requirement
 
@@ -333,38 +333,166 @@ Finance quote fallback for Zerodha Sovereign Gold Bonds.
 
 ### Implementation
 
-Files changed in the local working tree:
+Committed and pushed to GitHub:
+
+- Commit: `508a0f8ea44bdb805c2715625dd80378d16c9e13`
+- Message: `Protect latest quote cache integrity`
+- Branch: `main`
+- Remote: `origin/main`
+
+Files changed:
 
 - `market_data/storage.py`
-  - `save_quote()` now returns a boolean.
-  - The `security_quotes` upsert updates only when the incoming
-    `quote_time` is strictly newer than the stored timestamp.
+  - `save_quote()` only inserts or updates when the incoming `quote_time`
+    is strictly newer than the stored timestamp.
   - Equal and older timestamps are rejected.
-  - Historical `security_prices` records are not changed.
+  - `save_quote()` returns a boolean indicating whether a row was inserted
+    or updated.
 - `market_data/service.py`
   - A quote rejected by storage is returned as `no_data`, with zero
     records written.
   - An NSE quote failure for an SGB does not trigger Yahoo Finance fallback.
 - `tests/test_storage.py`
-  - Added coverage for accepting newer quotes and rejecting older/equal
-    timestamps.
+  - Covers newer quote acceptance and older/equal timestamp rejection.
 - `tests/test_service.py`
-  - Added coverage for SGB fallback prevention and stale-quote reporting.
+  - Covers SGB fallback prevention and stale-quote reporting.
+
+### Verification and deployment status
+
+- Full Python unittest suite: 162 tests passed.
+- `git diff --check`: passed.
+- No database migration was required.
+- The commit is present on `main` and `origin/main`.
+- Whether Flask was restarted and the change deployed has not been verified.
+
+This change protects the latest quote cache only. It does not implement
+the separate current valuation path, a live quote feed, a shared refresh
+worker, active viewer leases, SSE delivery or automatic browser refresh.
+
+## 14. 8 December 2026 — Phase 2 current valuation design
+
+### Objective
+
+Separate current/latest portfolio valuation from historical/as-of-date
+valuation. The current dashboard should use the latest valid observations
+without weakening historical reproducibility.
+
+### Confirmed design decisions
+
+- Preserve existing historical SQL functions and their as-of-date behaviour.
+- Build a separate current valuation path; the proposed initial endpoint is
+  `GET /api/dashboard/current`.
+- Use the latest calculated transaction sequence per account-security
+  association to determine current quantity.
+- Do not use `is_active` alone to determine whether a position has value.
+  Positive quantity is relevant; zero quantity is excluded. A non-zero
+  quantity with `closed_on` populated should be investigated.
+- Separate `price_source` (`LIVE_QUOTE` or `DAILY_CLOSE`) from
+  `freshness_status` (`FRESH`, `STALE` or `MISSING`).
+- Automated security prices use a three-calendar-day stale threshold.
+- Mutual funds use latest published NAV, not intraday traded quotes.
+- Do not prefer an old cached quote merely because it exists. Quote timestamp
+  and exchange-local session interpretation must be verified.
+- Wallet and bank balances are manual observations: use the latest valid
+  balance and preserve timestamps, but do not mark them stale based on age.
+- SBI total is derived from both Global Market and Indian Market allocations.
+  Both must be present; do not silently replace a missing allocation with zero.
+- Automated FX uses the latest available rate and a three-calendar-day
+  stale threshold. Same-currency conversion is 1.
+- Missing security prices or FX rates must be surfaced as missing, not zero.
+  The overall valuation is `INCOMPLETE` when a required component is missing.
+- Preserve account funding and reporting boundaries: Paytm Money is
+  `DIRECT_BANK`; Zerodha and INDmoney are `WALLET`; NPS/EPS are
+  `BALANCE_ONLY`; SBI is excluded from Emergency Fund; Kotak plus Debt
+  investments define Emergency Fund.
+- Retirement snapshot selection/freshness still needs separate inspection.
+
+### Database and data inspection findings
+
+- `account_security_transaction_calculations` is a regular recursive view.
+- The inspected development data had ten positive-quantity holdings.
+- All ten inspected holdings had a daily price dated 7 December 2026.
+- Four cached quotes were present, but their timestamps were in November.
+  This demonstrates why the current path must not blindly prefer any cached
+  quote over a more recent daily close.
+- USD/INR data was available dated 7 December 2026.
+- Zerodha and INDmoney wallet observations and Kotak/SBI bank snapshots
+  were available dated 6 December 2026.
+- SBI's general `balance` field was NULL; its two allocation fields are the
+  source of its total.
+- Wallet current/history selection, incomplete bank-snapshot handling and
+  retirement snapshot semantics still require verification.
+
+### Remaining work before implementation
+
+1. Verify security instrument types and exchange/session timestamp conventions.
+2. Inspect wallet save logic and determine the authoritative current/history row.
+3. Define latest-valid bank snapshot handling for incomplete observations.
+4. Inspect NPS/EPS storage and freshness semantics.
+5. Design and test the current valuation SQL and response.
+6. Compare current valuation output with the existing dashboard before switching
+   any UI or endpoint.
+
+### Status
+
+Design only. No current valuation SQL, API endpoint, dashboard switch, database
+migration, service restart or deployment was performed as part of Phase 2.
+
+## 15. 8 December 2026 — Quote provider provenance and database documentation
+
+### Quote provider provenance
+
+The latest quote cache now records the actual provider that supplied the
+accepted observation.
+
+- Migration: `20261208_add_security_quote_provider.sql`
+- Added nullable `security_quotes.provider TEXT`.
+- Supported values: `NSE`, `Yahoo Finance`, `MFapi`.
+- Legacy rows remain NULL because their provenance cannot always be
+  established reliably.
+- `MarketDataService.refresh_quote_result()` passes the provider returned
+  by `_fetch_quote()` to `MarketDataStorage.save_quote()`.
+- Storage validates the provider and persists it on insert/update.
+- The existing strict newer-`quote_time` upsert condition remains unchanged.
 
 ### Verification
 
-- Full test suite: 162 tests passed.
-- `git diff --check`: passed.
-- Four tracked files modified.
-- No database migration applied.
-- Flask service not restarted.
-- No commit or push performed.
+- Targeted storage/service tests: 43 passed.
+- Full Python unittest suite: 163 passed.
+- `git diff --check`: clean.
+- Migration applied successfully using the PostgreSQL administrator role.
+- Column nullability and provider check constraint verified in PostgreSQL.
+- Flask development service restarted to load the updated Python code.
+- Live Reliance Industries quote refresh succeeded through
+  `POST /api/market-data/securities/2/quote`.
+- API returned provider `NSE`, status `success`, and one record written.
+- Database query confirmed provider `NSE` persisted for security ID 2.
+- Observed quote: INR 1,327.10; market timestamp
+  `2026-12-08 10:30:00+00`.
 
-### Scope and remaining work
+### Database documentation baseline
 
-This change protects the latest quote cache only. It does not implement
-the separate current valuation path, a shared quote-refresh worker, active
-viewer leases, SSE delivery or automatic browser refresh.
+A live public-schema inventory was captured on 8 December 2026:
 
-The implementation remains local and uncommitted pending review and
-explicit approval.
+- 19 base tables
+- 24 views
+- 21 SQL functions
+
+Created `docs/DATABASE_SCHEMA_REFERENCE.sql` using a schema-only PostgreSQL
+dump. It captures actual definitions and excludes ownership and privileges.
+It is a reference snapshot, not a migration.
+
+Created `docs/DATABASE_CHANGELOG.md` as the durable SQL change register.
+The database architecture document is being expanded with the object
+inventory and key design boundaries.
+
+### Repository and deployment status
+
+The provider implementation and documentation changes are local working-tree
+changes at this point. The provider migration has been applied to the
+development database, and the development Flask service has been restarted
+and tested.
+
+No commit or push has been performed for this provider-provenance work.
+The three pre-existing modified documentation files have been preserved.
+The protected `reset_portfolio_data.sh` has not been touched.

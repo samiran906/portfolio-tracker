@@ -209,7 +209,7 @@ class MarketDataServiceTests(unittest.TestCase):
 
         self.assertEqual(result.status, "success")
         self.assertEqual(result.provider, "NSE")
-        self.storage.save_quote.assert_called_once_with(1, quote)
+        self.storage.save_quote.assert_called_once_with(1, quote, "NSE")
         self.yahoo.get_latest_quote.assert_not_called()
 
     def test_zerodha_quote_falls_back_to_yahoo_when_nse_fails(self):
@@ -224,7 +224,7 @@ class MarketDataServiceTests(unittest.TestCase):
         self.assertEqual(result.status, "success")
         self.assertEqual(result.provider, "Yahoo Finance")
         self.assertIn("NSE offline", result.fallback_reason)
-        self.storage.save_quote.assert_called_once_with(1, quote)
+        self.storage.save_quote.assert_called_once_with(1, quote, "Yahoo Finance")
 
     def test_zerodha_sgb_quote_does_not_fall_back_to_yahoo(self):
         security = self.zerodha_security(
@@ -314,7 +314,7 @@ class MarketDataServiceTests(unittest.TestCase):
 
         self.assertEqual(result.status, "success")
         self.assertEqual(result.provider, "Yahoo Finance")
-        self.storage.save_quote.assert_called_once_with(2, quote)
+        self.storage.save_quote.assert_called_once_with(2, quote, "Yahoo Finance")
         self.nse.get_latest_quote.assert_not_called()
 
     # ---------------------------------------------------------
@@ -354,6 +354,7 @@ class MarketDataServiceTests(unittest.TestCase):
         self.mfapi.get_latest_nav.assert_called_once_with("123456")
 
         saved_quote = self.storage.save_quote.call_args.args[1]
+        self.assertEqual(self.storage.save_quote.call_args.args[2], "MFapi")
         self.assertEqual(saved_quote.price, Decimal("25.75"))
         self.assertEqual(saved_quote.quote_time.date(), date(2026, 10, 27))
 

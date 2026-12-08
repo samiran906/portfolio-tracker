@@ -439,3 +439,177 @@ The following incremental migrations are present in the repository at the docume
 | 20261206_use_bank_balance_history_in_valuations.sql | Wire bank history helper into account and total portfolio valuation |
 
 These migration files are part of the source-controlled deployment history. Keep them even after successful application. Do not apply them again blindly; inspect the current schema/function definitions and migration state first.
+
+## 14. Live database object inventory
+
+**Inventory checkpoint:** 8 December 2026
+**Database:** development `portfolio_db`
+**Schema:** `public`
+
+The live database inventory captured at this checkpoint contains:
+
+- 19 base tables
+- 24 views
+- 21 SQL functions
+- Associated indexes, constraints, sequences and other schema objects
+
+The complete PostgreSQL schema-only snapshot is stored in
+`DATABASE_SCHEMA_REFERENCE.sql`. It contains the actual definitions of the
+objects, not just their names.
+
+### 14.1 Base tables
+
+| Table | Responsibility |
+|---|---|
+| `accounts` | Portfolio, bank, wallet and retirement accounts |
+| `account_securities` | Security associations with accounts |
+| `securities` | Security master data and instrument metadata |
+| `security_transactions` | Security purchase, sale and other transactions |
+| `account_cash_transactions` | Account cash movements |
+| `account_transfers` | Transfers between accounts |
+| `account_wallet_cash` | Latest manually maintained wallet cash |
+| `account_wallet_cash_history` | Dated wallet cash observations |
+| `account_bank_balance_history` | Dated bank balance observations |
+| `account_balance_snapshots` | Balance-only account snapshots, including retirement accounts |
+| `security_prices` | Historical daily security prices and NAV observations |
+| `security_quotes` | One latest accepted quote/NAV observation per security |
+| `fx_rates` | Historical foreign exchange rates |
+| `classifications` | Portfolio classification definitions |
+| `security_classifications` | Security-to-classification associations |
+| `security_dividends` | Dividend and income records |
+| `xirr_ledgers` | XIRR ledger definitions |
+| `xirr_ledger_entries` | XIRR ledger entries |
+| `xirr_ledger_sources` | Source associations for XIRR entries |
+
+The list above is the documented inventory. For exact column types,
+defaults, nullability, keys, constraints and indexes, consult the SQL
+schema reference rather than relying on this summary.
+
+### 14.2 Views
+
+The live inventory contains these 24 public views:
+
+1. `account_cash_balances`
+2. `account_portfolio_valuations`
+3. `account_return_summary`
+4. `account_security_holdings`
+5. `account_security_totals`
+6. `account_security_transaction_calculations`
+7. `account_security_valuations`
+8. `account_summary`
+9. `classification_return_summary`
+10. `classification_summary`
+11. `classification_valuations`
+12. `current_security_holdings`
+13. `portfolio_reporting_reconciliation`
+14. `portfolio_return_summary`
+15. `portfolio_summary`
+16. `retirement_account_balances`
+17. `security_return_summary`
+18. `security_summary`
+19. `security_xirr_cash_flows`
+20. `security_xirr_transaction_flows`
+21. `security_xirr_valuation_flows`
+22. `total_net_worth`
+23. `total_portfolio_valuation`
+24. `xirr_cash_flows`
+
+`account_security_transaction_calculations` was inspected and confirmed to
+be a regular recursive PostgreSQL view, not a materialized view or table.
+It calculates transaction-sequence holdings, quantity held, cost basis and
+average cost, with transaction ordering based on transaction date and
+transaction ID.
+
+Do not replace or duplicate this view's calculation logic without first
+reviewing its current definition and the dependent views/functions.
+
+### 14.3 SQL functions
+
+The live inventory contains these 21 public functions:
+
+| Function | Arguments | Return |
+|---|---|---|
+| `convert_currency_amount_as_of_date` | amount, from currency, to currency, valuation date | numeric |
+| `get_account_bank_balance_as_of_date` | account ID, valuation date | cash balance, currency, balance date |
+| `get_account_cash_balance_as_of_date` | account ID, valuation date | numeric |
+| `get_account_valuation_as_of_date` | account ID, valuation date | account valuation row |
+| `get_account_wallet_cash_as_of_date` | account ID, valuation date | cash balance, currency, balance date |
+| `get_account_xirr_as_of_date` | account ID, valuation date | numeric |
+| `get_account_xirr_cash_flows_as_of_date` | account ID, valuation date | account cash-flow rows |
+| `get_classification_valuation_as_of_date` | classification ID, valuation date | classification valuation row |
+| `get_classification_xirr_as_of_date` | classification ID, valuation date | numeric |
+| `get_classification_xirr_cash_flows_as_of_date` | classification ID, valuation date | classification cash-flow rows |
+| `get_current_portfolio_valuation_date` | none | date |
+| `get_fx_rate_as_of_date` | from currency, to currency, valuation date | numeric |
+| `get_security_holding_as_of_date` | account-security ID, valuation date | quantity, cost basis, average cost |
+| `get_security_price_as_of_date` | security ID, valuation date | daily price row |
+| `get_security_valuation_as_of_date` | account-security ID, valuation date | security valuation row |
+| `get_security_xirr_as_of_date` | account-security ID, valuation date | numeric |
+| `get_security_xirr_cash_flows_as_of_date` | account-security ID, valuation date | security cash-flow rows |
+| `get_security_xirr_valuation_flow` | account-security ID, valuation date | security valuation-flow rows |
+| `get_total_portfolio_valuation_as_of_date` | valuation date | total valuation row |
+| `get_total_portfolio_xirr_as_of_date` | valuation date | numeric |
+| `get_total_portfolio_xirr_cash_flows_as_of_date` | valuation date | portfolio cash-flow rows |
+
+The exact PostgreSQL argument types, output column types and complete
+function bodies are preserved in `DATABASE_SCHEMA_REFERENCE.sql`.
+
+These functions form the historical/as-of-date valuation and return
+calculation layer. Preserve their date-boundary semantics. Current/latest
+valuation work must use a separate path unless a deliberate design review
+approves a change to historical behaviour.
+
+### 14.4 Important database design boundaries
+
+- `security_prices` stores historical daily observations.
+- `security_quotes` stores one latest accepted observation per security.
+- `account_wallet_cash` is the latest wallet balance; wallet history stores
+  dated observations.
+- `account_bank_balance_history` stores dated bank balance snapshots.
+- `account_balance_snapshots` stores balance-only account observations.
+- `fx_rates` stores dated exchange-rate observations.
+- The historical valuation functions use as-of-date data and must remain
+  reproducible.
+- The current valuation path is a separate planned feature; it must not
+  silently change historical valuation functions.
+
+### 14.5 Quote provider provenance
+
+The `security_quotes.provider` column was added by
+`20261208_add_security_quote_provider.sql`.
+
+Allowed values:
+
+- `NSE`
+- `Yahoo Finance`
+- `MFapi`
+- `NULL` for legacy or unknown provenance
+
+The column is nullable intentionally. Existing quote rows were not
+backfilled because their original provider could not always be established
+reliably.
+
+The storage upsert updates provider metadata only when the incoming
+observation has a strictly newer `quote_time`. Equal or older observations
+do not overwrite the stored quote or its provider.
+
+Provider provenance is not itself a freshness classification. In
+particular, `Yahoo Finance` does not automatically mean a live quote, and
+`MFapi` represents a mutual-fund NAV observation rather than an intraday
+exchange quote.
+
+### 14.6 How to use the schema snapshot
+
+`DATABASE_SCHEMA_REFERENCE.sql` is a schema-only reference generated from
+the development database after the provider-provenance migration on
+8 December 2026.
+
+It is not a migration and must not be executed as a routine update.
+
+Regenerate it when a meaningful database schema change has been applied
+and verified. Review the diff before replacing the prior reference.
+A code-only change does not require regeneration.
+
+For a feature-specific database question, consult this snapshot and the
+database changelog first. Inspect the live database only when the recorded
+state is insufficient or potentially out of date.

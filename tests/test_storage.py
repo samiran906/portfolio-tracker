@@ -62,7 +62,7 @@ class StorageTests(unittest.TestCase):
             datetime(2026, 10, 27, 14, 0, tzinfo=timezone.utc)
         )
 
-        saved = self.storage.save_quote(9, quote)
+        saved = self.storage.save_quote(9, quote, "NSE")
 
         self.assertTrue(saved)
         self.cursor.execute.assert_called_once()
@@ -71,6 +71,8 @@ class StorageTests(unittest.TestCase):
         self.assertIn(
             "WHERE EXCLUDED.quote_time > security_quotes.quote_time", sql
         )
+        self.assertIn("provider", sql)
+        self.assertEqual(values[-1], "NSE")
         self.assertIn("updated_at = NOW()", sql)
         self.assertNotIn("security_prices", sql)
         self.assertEqual(values[0], 9)
@@ -82,7 +84,7 @@ class StorageTests(unittest.TestCase):
             datetime(2026, 10, 27, 13, 59, tzinfo=timezone.utc)
         )
 
-        saved = self.storage.save_quote(9, quote)
+        saved = self.storage.save_quote(9, quote, "NSE")
 
         self.assertFalse(saved)
         self.cursor.execute.assert_called_once()
@@ -93,9 +95,16 @@ class StorageTests(unittest.TestCase):
             datetime(2026, 10, 27, 14, 0, tzinfo=timezone.utc)
         )
 
-        saved = self.storage.save_quote(9, quote)
+        saved = self.storage.save_quote(9, quote, "NSE")
 
         self.assertFalse(saved)
+
+    def test_rejects_invalid_quote_provider(self):
+        quote = self.make_quote(
+            datetime(2026, 10, 27, 14, 0, tzinfo=timezone.utc)
+        )
+        with self.assertRaises(ValueError):
+            self.storage.save_quote(9, quote, "Unknown Provider")
 
     def test_rejects_invalid_security_id(self):
         with self.assertRaises(ValueError):
@@ -107,7 +116,7 @@ class StorageTests(unittest.TestCase):
             currency="INR",
         )
         with self.assertRaises(ValueError):
-            self.storage.save_quote(-1, quote)
+            self.storage.save_quote(-1, quote, "NSE")
 
 
     def test_latest_price_dates_returns_results_as_dictionary(self):

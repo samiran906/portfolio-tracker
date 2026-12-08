@@ -133,7 +133,7 @@ class MarketDataStorage:
 
         return len(values)
 
-    def save_quote(self, security_id: int, quote: MarketQuote) -> bool:
+    def save_quote(self, security_id: int, quote: MarketQuote, provider: str) -> bool:
         """Save a quote only when it is newer than the stored quote.
 
         Returns True when an insert/update occurred, or False when the stored
@@ -142,6 +142,8 @@ class MarketDataStorage:
         """
         if security_id <= 0:
             raise ValueError("security_id must be positive")
+        if provider not in {"NSE", "Yahoo Finance", "MFapi"}:
+            raise ValueError(f"Unsupported quote provider: {provider}")
 
         sql = """
             INSERT INTO security_quotes (
@@ -153,9 +155,10 @@ class MarketDataStorage:
                 low_price,
                 previous_close,
                 currency,
+                provider,
                 updated_at
             )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NOW())
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())
             ON CONFLICT (security_id)
             DO UPDATE SET
                 price = EXCLUDED.price,
@@ -165,6 +168,7 @@ class MarketDataStorage:
                 low_price = EXCLUDED.low_price,
                 previous_close = EXCLUDED.previous_close,
                 currency = EXCLUDED.currency,
+                provider = EXCLUDED.provider,
                 updated_at = NOW()
             WHERE EXCLUDED.quote_time > security_quotes.quote_time
         """
@@ -178,6 +182,7 @@ class MarketDataStorage:
             quote.low,
             quote.previous_close,
             quote.currency,
+            provider,
         )
 
         with self._connection_factory() as connection:

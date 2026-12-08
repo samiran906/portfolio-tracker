@@ -1,6 +1,6 @@
 # Portfolio Tracker — Valuation and Return Design
 
-**Last updated:** 7 December 2026  
+**Last updated:** 8 December 2026
 **Primary implementation:** PostgreSQL valuation/XIRR functions plus dashboard_metrics.py
 
 This document explains how quantities, prices, account cash, transfers, bank snapshots, currency conversion, dashboard values and XIRR fit together. The distinction between historical as-of-date valuation and a true current/latest valuation is especially important.
@@ -280,32 +280,142 @@ Security-level XIRR is based on the security's BUY/SELL settlement flows and ter
 
 The XIRR solver requires appropriate positive and negative dated flows and uses a numerical root-finding approach. Do not infer a valid XIRR merely from a displayed number; check the cash-flow list and terminal valuation. Classification-level XIRR should be tested separately when its cash-flow aggregation changes.
 
-## 9. Historical/current dashboard discrepancy — known issue
+## 9. Current valuation — Phase 2 design
 
-At the current checkpoint:
-- The last live dashboard payload had valuation_date 2026-12-04.
-- Bank snapshots saved by the user were dated 2026-12-06.
-- The 4 December bank values were ledger-derived:
-  - Kotak: ₹1,45,000.
-  - SBI: ₹95,000.
-- The 6 December user-saved values were:
-  - Kotak: ₹1,50,000.
-  - SBI total: ₹1,10,000.
+The current dashboard needs a separate latest-available valuation path.
+Historical/as-of-date valuation must remain reproducible and must not be
+weakened to accommodate current observations.
 
-The historical function correctly returned the older 4 December values because the later snapshots were not valid on that date.
+### 9.1 Separation of valuation paths
 
-### Recommended design, not yet implemented
+- Preserve the existing historical SQL functions and their date semantics.
+- Add a separate current/latest valuation query and API.
+- Proposed initial endpoint: `GET /api/dashboard/current`.
+- Do not replace the existing dashboard endpoint until the new output has
+  been compared and verified.
+- The current path may combine observations with different timestamps;
+  return those timestamps rather than implying a single common valuation time.
 
-Add a separate current/latest valuation path that:
-- Uses the latest saved bank snapshot (plus later ledger events, if any).
-- Uses the latest saved broker wallet balance.
-- Uses the latest available listed-security quote.
-- Uses latest published mutual fund NAV.
-- Uses latest available FX rate.
-- Returns per-source timestamps/freshness.
-- Retains the current historical functions for charts, XIRR, past dates and performance history.
+### 9.2 Current holdings
 
-Do not make historical functions use future snapshots or latest quotes.
+Use the latest calculated transaction sequence for each `account_security_id`
+and its resulting `quantity_held`.
+
+- Include positive, non-zero quantities.
+- Exclude zero-quantity positions from current market value.
+- Do not rely on `is_active` alone to determine whether a position has value.
+- A non-zero quantity with `closed_on` populated should be flagged for
+  investigation.
+- `account_security_transaction_calculations` is a regular PostgreSQL view,
+  not a materialized view.
+
+These rules still need implementation tests for edge cases.
+
+### 9.3 Security prices
+
+Keep price source and freshness separate:
+
+- `price_source`: `LIVE_QUOTE` or `DAILY_CLOSE`.
+- `freshness_status`: `FRESH`, `STALE` or `MISSING`.
+
+For listed shares and ETFs:
+
+- Do not prefer a cached quote merely because a row exists.
+- Use a quote only if its market timestamp is valid for the instrument's
+  exchange/session and it satisfies the freshness policy.
+- Otherwise use the latest eligible daily close.
+- Automated security prices older than three calendar days are `STALE`.
+- Do not compare a daily price date at midnight directly with an intraday
+  quote timestamp without defining the exchange-local session-close rule.
+
+For mutual funds, use the latest published NAV, not an intraday traded quote.
+Apply the automated-price freshness policy to the NAV date.
+
+Before writing the SQL, verify actual `instrument_type` values, exchange
+conventions and quote timestamp semantics.
+
+### 9.4 Manual wallet and bank balances
+
+Wallet and bank balances are manually maintained observations, not daily
+automated market prices.
+
+- Use the latest valid saved balance observation.
+- Do not mark a manual wallet or bank balance `STALE` solely because of age.
+- Preserve the balance date and recorded/updated timestamp.
+- A missing or NULL balance is not zero.
+- Verify the application's wallet save path before deciding how to select
+  between `account_wallet_cash` and `account_wallet_cash_history`.
+- Bank selection must respect each account's balance structure.
+
+SBI is a special case: its total is the sum of Global Market and Indian Market
+allocations. Both allocations must be present. A NULL general `balance`
+does not mean SBI has no balance, and one missing allocation must not silently
+be replaced with zero.
+
+### 9.5 Foreign exchange
+
+- Same-currency conversion is 1.
+- Use the latest available automated FX observation for cross-currency values.
+- Automated FX older than three calendar days is `STALE`.
+- Return the rate date, provider/source and freshness.
+- Missing FX means the INR conversion is missing; never fabricate a rate or
+  substitute zero.
+
+### 9.6 Missing data and overall status
+
+- Value components for which valid data exists.
+- List holdings/components with missing prices or conversions.
+- Mark the affected component `MISSING`.
+- Mark the overall valuation `INCOMPLETE` if any required component is missing.
+- Use `COMPLETE` only when all required components have valid values.
+- Never present a partial sum as the complete portfolio value.
+
+Manual wallet and bank balances do not receive an age-based stale status.
+Their observation timestamps remain visible.
+
+### 9.7 Account and net-worth boundaries
+
+Preserve the existing account semantics:
+
+- Zerodha and INDmoney are wallet-funded portfolio accounts.
+- Paytm Money is direct-bank-funded; do not double-count its trade funding.
+- NPS and EPS are `BALANCE_ONLY` retirement assets. Include them in Net Worth,
+  not security portfolio valuation.
+- Kotak and SBI bank balances contribute to Portfolio Value and Net Worth.
+- SBI remains excluded from Emergency Fund.
+- Emergency Fund remains Kotak Bank plus Debt-classified investments.
+- Internal account transfers cancel at consolidated portfolio level.
+
+Retirement snapshot selection and freshness require separate inspection.
+Do not assume the manual wallet/bank policy automatically applies to NPS/EPS.
+
+### 9.8 Proposed current API response
+
+The proposed current endpoint should expose:
+
+- Calculation timestamp.
+- Overall `COMPLETE` or `INCOMPLETE` status.
+- Per-account and per-security values.
+- Native currency and INR value where conversion is available.
+- Price/balance source and observation timestamp.
+- Automated-price and FX freshness.
+- Missing holdings, missing rates and data-quality warnings.
+- Portfolio value, bank balance, retirement balance and net worth, while
+  preserving existing account-role and Emergency Fund boundaries.
+
+This is a design proposal. No current valuation endpoint, query or dashboard
+switch has been implemented as part of Phase 2.
+
+### 9.9 Remaining verification before implementation
+
+1. Inspect actual security instrument types and exchange values.
+2. Verify quote timestamps and exchange-local session rules.
+3. Verify wallet current/history save consistency and selection rules.
+4. Verify bank latest-valid-snapshot handling, including incomplete snapshots.
+5. Inspect retirement balance storage and snapshot semantics.
+6. Inspect current dashboard SQL and API response shape.
+7. Design tests for missing prices, stale prices, missing FX, incomplete SBI
+   allocations, zero holdings and non-zero holdings marked closed.
 
 ## 10. Real-time market data — future design
 
@@ -317,9 +427,10 @@ The current dashboard valuation still uses the historical daily-price path. A st
 
 ### Phase 1 — latest quote-cache integrity
 
-The first quote-integrity changes are implemented in the local working tree.
-They protect the existing `security_quotes` latest-quote cache; they do not
-implement a live quote feed or current dashboard valuation.
+The quote-integrity changes are committed and pushed in GitHub commit
+`508a0f8` (`Protect latest quote cache integrity`). They protect the existing
+`security_quotes` latest-quote cache; they do not implement a live quote feed
+or current dashboard valuation.
 
 The storage upsert now applies this timestamp condition:
 
@@ -342,13 +453,14 @@ For Zerodha SGB instruments, an NSE quote failure is reported as a failure
 without attempting a Yahoo Finance quote fallback. The existing historical
 price-fetch path has not been changed by this Phase 1 restriction.
 
-Verification at the local implementation checkpoint:
+Verification for committed Phase 1:
 - Full Python unittest suite: 162 tests passed.
 - Storage tests cover newer, older and equal quote timestamps.
 - Service tests cover SGB fallback prevention and stale-quote reporting.
 - No database schema migration was required for this change.
 
-The changes are not yet committed, pushed or deployed. This section does not
+The changes are committed and pushed. Deployment/restart status has not
+been verified. No database migration was required. This section does not
 mean that the current valuation endpoint, shared polling worker, viewer
 leases, SSE endpoint or browser refresh has been implemented.
 
@@ -435,3 +547,47 @@ FROM public.get_total_portfolio_valuation_as_of_date(DATE '2026-12-04');
 ~~~
 
 Before using these examples for a later date, replace the date deliberately and verify that price/FX data exists for that date.
+
+## 13. Quote provider provenance and current-price interpretation
+
+The latest quote cache now stores the actual provider that supplied each
+accepted observation in `security_quotes.provider`.
+
+Supported values are:
+
+- `NSE`
+- `Yahoo Finance`
+- `MFapi`
+- `NULL` for legacy or unknown provenance
+
+Provider provenance and freshness are different concepts.
+
+A provider label identifies where the observation came from; it does not
+by itself prove that the observation is live, current or suitable for a
+particular valuation calculation.
+
+Examples:
+
+- An NSE observation may be an intraday exchange quote.
+- A Yahoo Finance observation may be delayed or daily-derived, depending
+  on the instrument and provider response.
+- An MFapi observation is a published mutual-fund NAV, not an intraday
+  traded quote.
+
+The current valuation engine must therefore consider at least:
+
+1. Instrument type.
+2. Provider provenance.
+3. Observation timestamp.
+4. Exchange-local trading session and close time.
+5. Whether a newer valid daily close or NAV exists.
+6. The existing three-calendar-day freshness policy for automated prices.
+
+Do not prefer a cached quote merely because it exists. Do not infer
+provider provenance for legacy NULL rows.
+
+The provider-provenance migration and live persistence verification are
+recorded in `DATABASE_CHANGELOG.md` and `DEVELOPMENT_LOG.md`.
+
+The current valuation SQL and API remain unimplemented. Existing
+historical/as-of-date functions must retain their reproducible behaviour.

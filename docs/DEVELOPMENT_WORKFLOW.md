@@ -161,3 +161,93 @@ When the implementation and documentation are ready:
 
 A user request to implement or test a change is not, by itself, permission
 to commit, push, migrate the database or restart the application.
+
+## 10. Project change ownership and durable database records
+
+### 10.1 Collaboration and change ownership
+
+The user confirms that all known project changes to Python code and
+PostgreSQL structures have been coordinated through development discussions
+with ChatGPT. There have been no intentionally independent project changes
+outside that collaboration.
+
+Going forward, the agreed workflow is:
+
+- ChatGPT acts as the project's implementation and technical change-planning
+  partner.
+- ChatGPT reviews the relevant project context and proposes the exact
+  implementation or SQL change.
+- The user authorizes and executes changes on the development server.
+- Project code and database structures should only be changed through this
+  agreed workflow, not through undocumented independent edits.
+- If an emergency or manual change is made outside the normal workflow, it
+  must be reported and documented before subsequent work relies on it.
+
+This is a collaboration and change-control agreement, not an automatic
+technical audit of every filesystem or database operation.
+
+### 10.2 Database documentation is the starting point
+
+Before a new feature or a new ChatGPT conversation:
+
+1. Read `PROJECT_CONTEXT.md`.
+2. Read `DEVELOPMENT_WORKFLOW.md`.
+3. Read `DATABASE_CHANGELOG.md` for SQL history and planned database work.
+4. Read `DATABASE_ARCHITECTURE.md` for the conceptual schema and object map.
+5. Consult `DATABASE_SCHEMA_REFERENCE.sql` for actual recorded definitions.
+6. Read `VALUATION_DESIGN.md` and `DEVELOPMENT_LOG.md` where relevant.
+7. Check Git status before editing.
+
+Do not repeat a broad live-database inspection when the documented
+information is sufficient and no later database changes are known.
+
+Use targeted live inspections when the relevant schema or data may have
+changed, when a migration's application status is uncertain, or when a
+feature requires current data that is not captured in the documentation.
+
+### 10.3 Required SQL recordkeeping
+
+Every planned or completed SQL change must be recorded in
+`DATABASE_CHANGELOG.md`.
+
+Record:
+
+- Migration filename and purpose.
+- Affected tables, views, functions, indexes and constraints.
+- Intended before/after behaviour.
+- Status: proposed, created, applied, verified or superseded.
+- Application date and target environment.
+- Verification query and result.
+- Related Python/API changes.
+- Rollback considerations.
+- Follow-up work.
+
+Update `DATABASE_ARCHITECTURE.md` when the schema structure or database
+responsibilities change. Update `DATABASE_SCHEMA_REFERENCE.sql` after
+meaningful applied schema changes. Update `DEVELOPMENT_LOG.md` with a dated
+implementation entry.
+
+### 10.4 Development environment operating cadence
+
+This project currently uses a development database and development Flask
+service. The user has authorized a more practical development cadence,
+including more frequent application updates, test refreshes and service
+restarts when these are part of an approved task.
+
+This does not remove the need to distinguish ordinary test operations from
+destructive database actions. Resetting data, deleting records, changing
+financial snapshots or applying a schema migration still requires the
+appropriate explicit approval and a clear explanation of the operation.
+
+### 10.5 GitHub and backup boundary
+
+GitHub is the backup and source-control record for committed and pushed
+project files. Uncommitted working-tree changes are not backed up to GitHub.
+
+Before any commit:
+
+- Review all modified and untracked paths.
+- Preserve unrelated user changes.
+- Never stage `reset_portfolio_data.sh`.
+- Stage only explicitly reviewed files.
+- Obtain explicit commit/push approval.

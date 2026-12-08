@@ -317,7 +317,7 @@ class MarketDataService:
                 raise ValueError("security_id must be positive")
 
             quote, provider, fallback_reason = self._fetch_quote(security)
-            saved = self.storage.save_quote(security_id, quote)
+            saved = self.storage.save_quote(security_id, quote, provider)
 
             return RefreshResult(
                 security_id=security_id,

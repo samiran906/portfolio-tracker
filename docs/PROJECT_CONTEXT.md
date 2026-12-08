@@ -1,9 +1,10 @@
 # Portfolio Tracker — Project Context
 
-**Last updated:** 7 December 2026 (Asia/Kolkata)  
+**Last updated:** 8 December 2026 (Asia/Kolkata)
 **Repository:** [samiran906/portfolio-tracker](https://github.com/samiran906/portfolio-tracker)  
 **Default branch:** \`main\`  
-**Last verified application checkpoint:** \`a4a4ccd\` — Add bank balance tracking and portfolio valuation improvements
+**Last verified application/deployment checkpoint:** \`a4a4ccd\` — Add bank balance tracking and portfolio valuation improvements
+**Current repository checkpoint:** `508a0f8` — Protect latest quote cache integrity (committed and pushed; deployment not verified)
 
 This document is the entry point for anyone (including a new ChatGPT conversation) working on the Portfolio Tracker. It explains what the application is, where it runs, what has been implemented, the operational rules that must be respected, and where to read the deeper technical design.
 
@@ -159,38 +160,65 @@ The live dashboard payload previously showed valuation date 4 December 2026. The
 
 This is not a failed save. It is a mismatch between the dashboard's historical valuation date and the user's expectation of a current overview. The recommended next design is to introduce a separate current-valuation path while preserving the historical functions. Do not solve this by weakening the historical as-of-date rules.
 
-### Current uncommitted implementation — quote integrity Phase 1
+### Phase 1 — committed quote-cache integrity
 
-The following code changes have been implemented in the local working tree
-and verified by the full Python unittest suite:
+The quote-cache integrity change is committed and pushed:
 
-- `market_data/storage.py`: `save_quote()` only inserts or updates a quote
-  when its `quote_time` is strictly newer than the stored quote.
-- Equal or older quote timestamps are rejected by the PostgreSQL upsert.
-- `save_quote()` returns a boolean indicating whether a row was inserted
-  or updated.
-- `market_data/service.py`: a rejected stale quote is reported as
-  `no_data`, with zero records written.
-- Zerodha Sovereign Gold Bond (SGB) quote failures do not fall back to
-  Yahoo Finance.
-- Historical daily-price storage and history-fetch behaviour are unchanged.
-
-Verification:
+- Commit: `508a0f8` — Protect latest quote cache integrity.
+- `market_data/storage.py`: `save_quote()` accepts only strictly newer
+  quote timestamps and returns whether the upsert changed the stored row.
+- `market_data/service.py`: stale rejected quotes return `no_data` with
+  zero records written; Zerodha SGB quote failures do not fall back to Yahoo.
+- Tests cover newer/older/equal timestamps and the SGB fallback behaviour.
 - Full test suite: 162 tests passed.
-- `git diff --check`: passed.
-- Four tracked files are modified:
-  `market_data/storage.py`, `market_data/service.py`,
-  `tests/test_storage.py`, and `tests/test_service.py`.
+- No database migration was required.
+- Flask restart/deployment after this commit has not been verified.
 
-This is a local implementation checkpoint, not a deployment checkpoint.
-The changes have not been committed or pushed. No database migration has
-been applied and Flask has not been restarted.
+The repository checkpoint and the last verified live application checkpoint
+are different. Do not describe `508a0f8` as deployed until deployment is
+explicitly checked.
 
-The separate current-valuation path, shared quote-refresh worker, active
-viewer tracking and browser SSE updates remain future work. Do not describe
-those features as implemented.
+## 6. Current valuation — Phase 2 design checkpoint
 
-## 6. Safe development workflow
+The next feature is a separate latest/current valuation path. The existing
+historical/as-of-date valuation must remain reproducible and unchanged.
+
+### Confirmed design
+
+- Proposed initial endpoint: `GET /api/dashboard/current`.
+- Determine current quantities from the latest calculated transaction
+  sequence for each account-security association.
+- Exclude zero-quantity positions; investigate non-zero quantity where
+  `closed_on` is populated. Do not rely on `is_active` alone.
+- Keep price source separate from freshness:
+  - `price_source`: `LIVE_QUOTE` or `DAILY_CLOSE`.
+  - `freshness_status`: `FRESH`, `STALE` or `MISSING`.
+- Automated security prices and automated FX use a three-calendar-day
+  stale threshold.
+- Mutual funds use latest published NAV, not intraday traded quotes.
+- Do not prefer a cached quote solely because it exists; verify its timestamp
+  against exchange-local session conventions.
+- Wallet and bank balances are manually maintained. Use the latest valid
+  observation and preserve its timestamps, but do not mark it stale solely
+  because of age.
+- SBI total requires both Global Market and Indian Market allocations.
+- Same-currency conversion is 1. Missing FX or security prices must be
+  surfaced as missing, not converted to zero.
+- Overall valuation is `INCOMPLETE` if a required component is missing.
+- Preserve account funding, retirement and Emergency Fund boundaries.
+- Retirement snapshot selection/freshness remains to be inspected separately.
+
+### Remaining verification
+
+Inspect security instrument types and exchange conventions, wallet current/history
+save behaviour, incomplete bank snapshots, and retirement snapshot storage.
+Then design and test the separate current valuation SQL/API. Compare its output
+with the existing dashboard before switching the UI.
+
+**Status:** Design only. No Phase 2 SQL, endpoint, dashboard switch, migration,
+service restart or deployment has been performed.
+
+## 7. Safe development workflow
 
 Connect to the server, then:
 
@@ -257,7 +285,7 @@ sudo systemctl status portfolio_flask.service --no-pager
 - Keep local backups separate from source-controlled migrations.
 - Check \`git status -sb\` before and after commits.
 
-## 7. Important safety and collaboration rules
+## 8. Important safety and collaboration rules
 
 1. Do not execute, inspect, modify, stage, commit, delete or otherwise touch \`reset_portfolio_data.sh\`. It is a protected local script.
 2. Do not modify real transactions, holdings, cash balances, bank snapshots or retirement snapshots without explicit user approval.
@@ -270,17 +298,64 @@ sudo systemctl status portfolio_flask.service --no-pager
 9. Inspect the actual PostgreSQL function body before changing valuation or XIRR logic.
 10. Treat the database as the source of truth for current schema and data; treat migrations and code as evidence of intended behaviour.
 
-## 8. Documentation map and how to use this folder
+## 9. Documentation map and how to use this folder
 
 - [DATABASE_ARCHITECTURE.md](DATABASE_ARCHITECTURE.md): entities, tables, relationships, currencies, histories and permissions.
+- [DATABASE_CHANGELOG.md](DATABASE_CHANGELOG.md): SQL migration history, applied/verified status, schema changes and planned database work.
+- [DATABASE_SCHEMA_REFERENCE.sql](DATABASE_SCHEMA_REFERENCE.sql): schema-only PostgreSQL snapshot containing actual table, view, function, constraint and index definitions; reference only, not a migration.
 - [VALUATION_DESIGN.md](VALUATION_DESIGN.md): historical valuation, cash treatment, XIRR, dashboard calculations and the proposed current valuation separation.
 - [DEVELOPMENT_LOG.md](DEVELOPMENT_LOG.md): chronological record of important changes, migrations, tests, deployment checkpoints and pending work.
 - [DEVELOPMENT_WORKFLOW.md](DEVELOPMENT_WORKFLOW.md): agreed GitHub-first source review, SSH editing, testing, Git safety and approval workflow.
 
 ### Starting a new ChatGPT conversation
 
-Ask the assistant to read all five documents in the repository's docs folder before making recommendations or changes. Then ask it to inspect the current Git state and relevant source files. Documentation is a handover, not proof that the current checkout or database has not changed since the last update.
+Ask the assistant to read the project context, workflow, database changelog, database architecture, valuation design and development log before making recommendations or changes. Consult the SQL schema reference for exact database definitions. Then ask it to inspect the current Git state and relevant source files. Documentation is a handover, not proof that the current checkout or database has not changed since the last update.
 
 A useful opening instruction is:
 
-> Read docs/PROJECT_CONTEXT.md, docs/DATABASE_ARCHITECTURE.md, docs/VALUATION_DESIGN.md, docs/DEVELOPMENT_LOG.md and docs/DEVELOPMENT_WORKFLOW.md first. Treat them as the project handover, verify the current Git status and inspect the actual source/SQL before proposing changes. Follow the safety rules in PROJECT_CONTEXT.md and DEVELOPMENT_WORKFLOW.md. Do not assume that documented future work has already been implemented.
+> Read docs/PROJECT_CONTEXT.md, docs/DEVELOPMENT_WORKFLOW.md, docs/DATABASE_CHANGELOG.md, docs/DATABASE_ARCHITECTURE.md, docs/VALUATION_DESIGN.md and docs/DEVELOPMENT_LOG.md first. Consult docs/DATABASE_SCHEMA_REFERENCE.sql for exact recorded SQL definitions. Treat the docs as the project handover, check Git status, and inspect only the relevant source or live SQL objects when the documentation is insufficient or may be stale. Follow the change-control rules. Do not assume proposed work has been implemented or that a migration file has been applied.
+
+## 10. 8 December 2026 — Database documentation and provider checkpoint
+
+### Current provider-provenance implementation
+
+The `security_quotes.provider` column has been added and verified in the
+development database.
+
+- Migration: `20261208_add_security_quote_provider.sql`
+- Values: `NSE`, `Yahoo Finance`, `MFapi`, or NULL for legacy/unknown.
+- Storage receives the actual provider selected by the market-data service.
+- The strict newer-market-timestamp upsert guard remains in place.
+- Full test suite: 163 tests passed.
+- Migration applied and schema verified.
+- Flask service restarted.
+- Reliance Industries security ID 2 was refreshed successfully.
+- API and database both confirmed provider `NSE`.
+
+The code and migration changes remain uncommitted and unpushed at this
+checkpoint. Do not claim they are on GitHub until a commit and push are
+verified.
+
+### Database inventory and reference snapshot
+
+The development database inventory captured on 8 December 2026 contains
+19 base tables, 24 views and 21 SQL functions.
+
+`DATABASE_SCHEMA_REFERENCE.sql` is the schema-only PostgreSQL snapshot.
+It includes actual object definitions and does not contain portfolio
+transaction or balance data. It is a reference, not an executable migration.
+
+`DATABASE_CHANGELOG.md` is the authoritative register of SQL changes,
+migration status and planned database work.
+
+### Continuity rule
+
+A new ChatGPT conversation should use the docs folder as its starting point.
+It should not repeat broad database inspections by default. It should inspect
+only the specific live objects or data required when the documented state
+may be stale, incomplete or insufficient.
+
+The user confirms that all known Python and SQL project changes have been
+coordinated through ChatGPT discussions. Future code and database changes
+must follow the documented proposal, approval, execution, testing and
+recordkeeping workflow.
