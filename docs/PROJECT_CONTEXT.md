@@ -4,7 +4,7 @@
 **Repository:** [samiran906/portfolio-tracker](https://github.com/samiran906/portfolio-tracker)  
 **Default branch:** \`main\`  
 **Last verified application/deployment checkpoint:** \`a4a4ccd\` — Add bank balance tracking and portfolio valuation improvements
-**Current repository checkpoint:** `508a0f8` — Protect latest quote cache integrity (committed and pushed; deployment not verified)
+**Current repository checkpoint:** `2ecaa43` — Implement current portfolio valuation endpoint (committed and pushed; Phase 2 validation/deployment still to be confirmed in the current server checkout)
 
 This document is the entry point for anyone (including a new ChatGPT conversation) working on the Portfolio Tracker. It explains what the application is, where it runs, what has been implemented, the operational rules that must be respected, and where to read the deeper technical design.
 
@@ -141,7 +141,7 @@ These are the user's saved snapshots, not the earlier synthetic ledger-derived v
 - NPS and EPS are tracked as BALANCE_ONLY accounts.
 - Bank balances are included in portfolio value and net worth.
 - Emergency Fund is defined as Kotak Bank balance plus Debt-classified investments. SBI is deliberately excluded because it is earmarked for market opportunities.
-- The currently implemented dashboard valuation still uses the historical/as-of-date valuation path; see [VALUATION_DESIGN.md](VALUATION_DESIGN.md) for the resulting freshness/date distinction and the next design decision.
+- The existing `GET /api/dashboard` route retains its historical/as-of-date behaviour. A separate read-only latest/current valuation is implemented at `GET /api/dashboard/current`; the frontend has not yet been switched to it. See [VALUATION_DESIGN.md](VALUATION_DESIGN.md) for the distinction and remaining integration work.
 
 ## 5. Current verified application checkpoint
 
@@ -175,8 +175,8 @@ The quote-cache integrity change is committed and pushed:
 - Flask restart/deployment after this commit has not been verified.
 
 The repository checkpoint and the last verified live application checkpoint
-are different. Do not describe `508a0f8` as deployed until deployment is
-explicitly checked.
+are different. Do not describe `508a0f8` or later commits as deployed until
+deployment is explicitly checked.
 
 ## 6. Current valuation — Phase 2 implementation checkpoint
 
@@ -192,7 +192,7 @@ separate and unchanged.
 - Runtime/database failures return HTTP 503 with a generic unavailable message.
 - The builder uses read-only SELECT statements and stored observations. It does
   not poll providers, refresh prices, write snapshots or mutate records.
-- No Phase 2 migration was required. No frontend switch is included.
+- No Phase 2 migration was required. No frontend switch is included. The endpoint is implemented but must be revalidated from the current server checkout before further integration.
 - Historical `/api/dashboard` and historical SQL functions were not replaced.
 
 ### Implemented rules
