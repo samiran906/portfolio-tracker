@@ -1,6 +1,6 @@
 # Portfolio Tracker — Project Context
 
-**Last updated:** 8 December 2026 (Asia/Kolkata)
+**Last updated:** 12 December 2026 (Asia/Kolkata)
 **Repository:** [samiran906/portfolio-tracker](https://github.com/samiran906/portfolio-tracker)  
 **Default branch:** \`main\`  
 **Last verified application/deployment checkpoint:** \`a4a4ccd\` — Add bank balance tracking and portfolio valuation improvements
@@ -178,45 +178,96 @@ The repository checkpoint and the last verified live application checkpoint
 are different. Do not describe `508a0f8` as deployed until deployment is
 explicitly checked.
 
-## 6. Current valuation — Phase 2 design checkpoint
+## 6. Current valuation — Phase 2 implementation checkpoint
 
-The next feature is a separate latest/current valuation path. The existing
-historical/as-of-date valuation must remain reproducible and unchanged.
+Phase 2 now provides a separate read-only latest/current valuation path.
+Historical/as-of-date valuation and the existing `/api/dashboard` route remain
+separate and unchanged.
 
-### Confirmed design
+### Implementation
 
-- Proposed initial endpoint: `GET /api/dashboard/current`.
-- Determine current quantities from the latest calculated transaction
-  sequence for each account-security association.
-- Exclude zero-quantity positions; investigate non-zero quantity where
-  `closed_on` is populated. Do not rely on `is_active` alone.
-- Keep price source separate from freshness:
-  - `price_source`: `LIVE_QUOTE` or `DAILY_CLOSE`.
-  - `freshness_status`: `FRESH`, `STALE` or `MISSING`.
-- Automated security prices and automated FX use a three-calendar-day
-  stale threshold.
-- Mutual funds use latest published NAV, not intraday traded quotes.
-- Do not prefer a cached quote solely because it exists; verify its timestamp
-  against exchange-local session conventions.
-- Wallet and bank balances are manually maintained. Use the latest valid
-  observation and preserve its timestamps, but do not mark it stale solely
-  because of age.
-- SBI total requires both Global Market and Indian Market allocations.
-- Same-currency conversion is 1. Missing FX or security prices must be
-  surfaced as missing, not converted to zero.
-- Overall valuation is `INCOMPLETE` if a required component is missing.
-- Preserve account funding, retirement and Emergency Fund boundaries.
-- Retirement snapshot selection/freshness remains to be inspected separately.
+- `GET /api/dashboard/current` is registered in `app.py`.
+- The route calls `build_current_valuation(_fetch_all)` from `current_valuation.py`
+  and serializes the result using `_json_safe`.
+- Runtime/database failures return HTTP 503 with a generic unavailable message.
+- The builder uses read-only SELECT statements and stored observations. It does
+  not poll providers, refresh prices, write snapshots or mutate records.
+- No Phase 2 migration was required. No frontend switch is included.
+- Historical `/api/dashboard` and historical SQL functions were not replaced.
 
-### Remaining verification
+### Implemented rules
 
-Inspect security instrument types and exchange conventions, wallet current/history
-save behaviour, incomplete bank snapshots, and retirement snapshot storage.
-Then design and test the separate current valuation SQL/API. Compare its output
-with the existing dashboard before switching the UI.
+**Holdings:** latest calculated row per `account_security_id` from
+`account_security_transaction_calculations`, ordered by `transaction_sequence
+DESC`; positive quantities included. A non-zero holding with `closed_on`
+populated is retained and flagged `NONZERO_HOLDING_WITH_CLOSED_DATE`.
 
-**Status:** Design only. No Phase 2 SQL, endpoint, dashboard switch, migration,
-service restart or deployment has been performed.
+**Security prices:** source is `LIVE_QUOTE` or `DAILY_CLOSE`; freshness is
+`FRESH`, `STALE` or `MISSING`. Daily prices/NAVs come from `security_prices`.
+A quote is eligible only for NSE exchange instruments with NSE provider
+provenance, non-mutual-fund instrument type, matching currency and a non-future
+timestamp. Newer valid observation wins; quote wins a same-date tie. Price
+currency must match the security currency. Prices must be finite and > 0.
+Invalid/mismatched observations are warned and rejected. Mutual funds use
+published NAV history, not quote cache.
+
+**Freshness:** security prices and automated FX older than three calendar days
+are `STALE`. Last-known stale values remain visible but make overall status
+`INCOMPLETE`. Missing values are never silently replaced with zero.
+
+**FX:** INR conversion is identity. Latest direct rate is preferred; otherwise
+the inverse rate is inverted. Rate date/provider/status are returned. Missing
+FX means no INR conversion. A missing security price does not also create a
+false missing-FX warning.
+
+**Cash:** Zerodha and INDmoney use `account_wallet_cash`; Paytm Money
+(`DIRECT_BANK`) uses `account_cash_balances` as derived ledger cash; banks use
+`account_bank_balance_history`; NPS/EPS use `account_balance_snapshots`.
+Manual wallet, bank and retirement snapshots do not receive age-based stale
+status. Their dates/timestamps are exposed.
+
+**Bank integrity:** a valid bank snapshot has either a single `balance`, or
+both `global_market_balance` and `indian_market_balance`. SBI requires both
+allocations. If a newer incomplete snapshot exists, the latest older valid
+snapshot is retained and `NEWER_INCOMPLETE_BANK_SNAPSHOT` is exposed. This
+warning makes the overall valuation `INCOMPLETE`.
+
+**Consolidation:** portfolio value includes securities and cash/bank balances
+for active `PORTFOLIO` accounts. Retirement balances are added for net worth,
+not portfolio value. SBI remains excluded from Emergency Fund; the existing
+Emergency Fund definition remains Kotak Bank plus Debt-classified investments.
+
+### Response
+
+The endpoint returns `valuation_date`, `generated_at`, `currency`, `status`,
+`portfolio_value_inr`, `retirement_value_inr`, `net_worth_inr`, `accounts[]`,
+`securities[]`, `retirement_accounts[]` and `data_quality`. Per-component
+source, date/time, native currency, INR value, freshness, FX metadata and
+data warnings are included where applicable. Different components may have
+different observation timestamps.
+
+### Verification — 12 December 2026
+
+- `current_valuation.py` and its tests compiled.
+- Full Python unittest suite: **191 tests passed** after price validation,
+  missing-FX reporting and incomplete-bank-snapshot status fixes.
+- This is a local test checkpoint; it does not prove deployment.
+- No Phase 2 migration, database write, service restart, deployment, commit,
+  push or frontend switch is recorded.
+- Live quote polling, scheduled refresh, SSE/WebSocket and visibility-aware
+  browser refresh remain future work.
+
+### Remaining work
+
+1. Compare endpoint output with the existing dashboard using read-only checks.
+2. Review response requirements before any frontend change.
+3. Add route/integration tests where useful.
+4. Keep historical XIRR and historical daily-change metrics outside this
+   initial current-valuation increment.
+5. Recheck live schema and Git status before future changes.
+
+See `VALUATION_DESIGN.md` for the complete valuation rules and
+`DATABASE_REFERENCE.md` for reusable database objects and query patterns.
 
 ## 7. Safe development workflow
 
@@ -359,3 +410,17 @@ The user confirms that all known Python and SQL project changes have been
 coordinated through ChatGPT discussions. Future code and database changes
 must follow the documented proposal, approval, execution, testing and
 recordkeeping workflow.
+
+## Database Query Minimisation — Mandatory Project Rule
+
+Before requesting any database query from the user, first consult
+`docs/DATABASE_REFERENCE.md`, relevant project documentation, and the
+existing application code, SQL functions and views.
+
+Reuse previously verified information wherever possible. Ask for a new
+database query only when information is genuinely missing, ambiguous, or
+requires live verification. Explain why the query is necessary and what it
+will establish. Document newly discovered facts to avoid repeating queries
+in future development sessions.
+
+This rule applies to every new chat and every future development task.

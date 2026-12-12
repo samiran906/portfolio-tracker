@@ -496,3 +496,70 @@ and tested.
 No commit or push has been performed for this provider-provenance work.
 The three pre-existing modified documentation files have been preserved.
 The protected `reset_portfolio_data.sh` has not been touched.
+
+## 16. 12 December 2026 — Current valuation Phase 2 and database reference
+
+### Current valuation implementation
+
+- Added `current_valuation.py` with `build_current_valuation(_fetch_all)`.
+- Added `GET /api/dashboard/current` in `app.py`.
+- Existing `GET /api/dashboard` and historical/as-of-date SQL functions remain
+  unchanged.
+- The builder uses read-only SELECTs over stored observations. No provider
+  polling or database writes are performed.
+- No Phase 2 migration was required. No frontend switch, service restart,
+  deployment, commit or push is recorded in this checkpoint.
+
+### Implemented semantics
+
+- Latest calculated transaction sequence per `account_security_id`; positive
+  quantities included; non-zero closed positions flagged.
+- Price source and freshness are separate. Mutual funds use NAV history;
+  eligible live quotes are restricted to NSE-provenance NSE instruments.
+- Price currency must match security currency; prices must be finite and > 0.
+  Invalid/mismatched prices are rejected and warned.
+- Newer valid price wins; quote wins same-date tie.
+- Automated security prices and FX use a three-calendar-day stale threshold.
+  Stale last-known values remain visible; missing values are not zero.
+- INR identity conversion; direct FX preferred, inverse used if needed.
+- Zerodha/INDmoney use current wallet snapshots; Paytm Money uses the
+  `account_cash_balances` ledger view; banks use latest valid bank snapshots;
+  NPS/EPS use latest non-NULL retirement snapshots.
+- SBI requires both allocations. A newer incomplete bank snapshot retains the
+  older valid balance, exposes `NEWER_INCOMPLETE_BANK_SNAPSHOT` and makes the
+  overall status `INCOMPLETE`.
+- Manual wallet, bank and retirement observations are not age-staled.
+- Portfolio value includes PORTFOLIO-role assets; retirement is added for
+  net worth. SBI remains excluded from Emergency Fund.
+
+### Correctness fixes and verification
+
+- Missing security price no longer creates a false missing-FX component.
+- Zero/negative/non-finite prices are rejected; a valid daily price can be used
+  when quote price is invalid.
+- Newer incomplete bank snapshot contributes to overall INCOMPLETE status.
+- Full Python unittest suite: **191 tests passed** after these changes.
+- Syntax compilation of the current valuation module and its tests was part of
+  the verification sequence.
+
+### Database audit and documentation
+
+A read-only public-schema audit of `portfolio_db` was exported on
+12 December 2026 and used for `docs/DATABASE_REFERENCE.md`.
+
+- 21 functions; no procedures were present in the function export.
+- 24 regular views.
+- 19 base tables in the documented inventory.
+- Index definitions captured for the listed tables.
+- Trigger query returned no public-schema trigger rows in the supplied export.
+- Reference includes signatures/return types, purpose, view inventory, Phase 2
+  query map, index inventory and query-reuse rules.
+- The export did not include full table DDL or a full constraint catalogue;
+  use the schema-only SQL snapshot or fresh live catalogue queries for those.
+
+### Documentation scope
+
+Updated only `PROJECT_CONTEXT.md`, `VALUATION_DESIGN.md` and
+`DEVELOPMENT_LOG.md`; added `DATABASE_REFERENCE.md`. No other documentation
+file is to be changed as part of this update. The database itself was not
+modified by the audit or documentation work.

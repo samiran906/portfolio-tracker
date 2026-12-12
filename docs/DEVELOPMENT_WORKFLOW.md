@@ -251,3 +251,22 @@ Before any commit:
 - Never stage `reset_portfolio_data.sh`.
 - Stage only explicitly reviewed files.
 - Obtain explicit commit/push approval.
+
+## Database Query Minimisation Rule
+
+Before asking the user to execute any database query, the developer or
+assistant MUST:
+
+1. Consult `docs/DATABASE_REFERENCE.md` and all relevant project documentation.
+2. Inspect existing application code, SQL functions, views and previous
+   verified audit results for reusable information.
+3. Reuse documented database facts and existing query results wherever possible.
+4. Request a new database query only when information is genuinely missing,
+   ambiguous, or requires live verification.
+5. Explain why the query is necessary and precisely what information it will
+   establish.
+6. Record newly discovered database facts in the appropriate documentation
+   so the same query does not need to be repeated in future.
+
+This rule applies to all future development sessions and new chats. It is a
+mandatory part of the Portfolio Tracker development workflow.

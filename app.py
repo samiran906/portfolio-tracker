@@ -14,6 +14,7 @@ from psycopg.rows import dict_row
 
 from market_data.flask_routes import create_market_data_blueprint
 from dashboard_metrics import build_dashboard_overview
+from current_valuation import build_current_valuation
 
 
 def _json_safe(value):
@@ -3041,6 +3042,17 @@ def create_app():
         return jsonify(
             _json_safe(row or {})
         )
+
+    @app.get("/api/dashboard/current")
+    def current_dashboard_data():
+        try:
+            result = build_current_valuation(_fetch_all)
+            return jsonify(_json_safe(result))
+        except (PsycopgError, RuntimeError):
+            logging.exception("Current dashboard valuation failed")
+            return jsonify({
+                "error": "Current portfolio valuation is temporarily unavailable"
+            }), 503
 
     @app.get("/api/dashboard")
     def dashboard_data():
