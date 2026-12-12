@@ -265,22 +265,23 @@ These are established decisions, not ideas awaiting confirmation:
 
 ## 11. Open design questions and next work
 
-### Priority 1 — Separate current valuation from historical valuation
+### Priority 1 — Phase 2 current valuation: implementation complete, validation pending
 
-The user expects the current account/dashboard view to use the latest saved bank balances, even when the latest daily market valuation date is earlier.
+The separate current valuation builder and `GET /api/dashboard/current` endpoint
+are implemented and recorded in Section 16. The earlier design-only status in
+Section 14 is historical and has been superseded. Phase 2 implementation has
+a prior test checkpoint of 191 passing tests, but the current server checkout
+must be revalidated before treating that result as the latest validation.
 
-Proposed design:
-- Keep existing historical SQL functions unchanged.
-- Add a separate latest/current valuation path.
-- Use latest saved bank and wallet balances.
-- Use latest available quote for listed securities.
-- Use latest published NAV for mutual funds.
-- Use latest available FX.
-- Return per-source timestamps and freshness indicators.
+Remaining validation:
+- Re-run the complete unittest suite from the server's active `venv`.
+- Confirm syntax compilation and `git diff --check`.
+- Review endpoint behaviour and read-only guarantees with safe checks.
+- Confirm the live database schema supports the read queries; do not write or
+  mutate financial data during validation.
+- Do not restart or deploy the service without explicit authorization.
 
-This has been discussed but is not implemented.
-
-### Priority 2 — Live/near-real-time market data
+### Priority 2 — Frontend integration and live/near-real-time market data
 
 The user wants the dashboard to refresh displayed values approximately every minute while the web app is open.
 
@@ -435,8 +436,8 @@ without weakening historical reproducibility.
 
 ### Status
 
-Design only. No current valuation SQL, API endpoint, dashboard switch, database
-migration, service restart or deployment was performed as part of Phase 2.
+Historical note: Phase 2 was design-only on 8 December 2026. That status was
+superseded by the implementation recorded in Section 16 on 12 December 2026.
 
 ## 15. 8 December 2026 — Quote provider provenance and database documentation
 
@@ -493,7 +494,7 @@ changes at this point. The provider migration has been applied to the
 development database, and the development Flask service has been restarted
 and tested.
 
-No commit or push has been performed for this provider-provenance work.
+No commit or push had been performed for this provider-provenance work at that historical checkpoint.
 The three pre-existing modified documentation files have been preserved.
 The protected `reset_portfolio_data.sh` has not been touched.
 
