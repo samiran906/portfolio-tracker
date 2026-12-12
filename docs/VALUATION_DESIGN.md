@@ -32,9 +32,7 @@ The current result should therefore carry per-source freshness information. It s
 
 ### Current implementation status
 
-**Historical/as-of-date valuation is implemented. A separate latest/current valuation path is not yet implemented.**
-
-The recommended next change is to add a separate current valuation query/API and make the current dashboard use it. Preserve the existing historical functions unchanged. Do not make historical functions silently select future snapshots or latest quotes.
+**Historical/as-of-date valuation and a separate latest/current valuation path are implemented.** The current path is exposed by `GET /api/dashboard/current`, built in `current_valuation.py`, and reads persisted observations without polling providers or writing snapshots. The existing `GET /api/dashboard` route and historical SQL functions remain unchanged. The frontend has not yet been switched to the current endpoint. Preserve historical functions unchanged; never let future snapshots or quotes leak into an as-of-date result.
 
 ## 2. Security holdings and market value
 
@@ -415,7 +413,7 @@ The database has:
 - security_prices for historical daily prices.
 - security_quotes for a latest quote cache.
 
-The current dashboard valuation still uses the historical daily-price path. A streaming market-data provider and a 60-second dashboard refresh have not yet been implemented.
+The current valuation endpoint can select eligible persisted quote-cache observations, but it does not initiate provider polling. A streaming market-data provider and a 60-second browser refresh have not yet been implemented.
 
 ### Phase 1 — latest quote-cache integrity
 
@@ -581,5 +579,4 @@ provider provenance for legacy NULL rows.
 The provider-provenance migration and live persistence verification are
 recorded in `DATABASE_CHANGELOG.md` and `DEVELOPMENT_LOG.md`.
 
-The current valuation SQL and API remain unimplemented. Existing
-historical/as-of-date functions must retain their reproducible behaviour.
+The current valuation builder and API are implemented as described in Section 9. They are a read-only latest-observation snapshot, not a live feed. Existing historical/as-of-date functions must retain their reproducible behaviour.
