@@ -363,5 +363,20 @@ class MarketDataFlaskRouteTests(unittest.TestCase):
         self.service.refresh_quote_result.assert_not_called()
 
 
+    def test_quote_unchanged_response_is_http_200(self):
+        self.service.refresh_quote_result.return_value = self.result(
+            status="unchanged",
+            records_written=0,
+        )
+
+        response = self.client.post(
+            "/api/market-data/securities/1/quote",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json["status"], "unchanged")
+        self.assertEqual(response.json["records_written"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()

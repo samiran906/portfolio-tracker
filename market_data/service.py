@@ -14,7 +14,7 @@ from market_data.storage import MarketDataStorage
 
 logger = logging.getLogger(__name__)
 
-RefreshStatus = Literal["success", "no_data", "failed"]
+RefreshStatus = Literal["success", "unchanged", "no_data", "failed"]
 
 ZERODHA = "zerodha"
 INDMONEY = "indmoney"
@@ -322,7 +322,7 @@ class MarketDataService:
             return RefreshResult(
                 security_id=security_id,
                 operation="quote",
-                status="success" if saved else "no_data",
+                status="success" if saved else "unchanged",
                 records_written=1 if saved else 0,
                 provider=provider,
                 fallback_reason=fallback_reason,

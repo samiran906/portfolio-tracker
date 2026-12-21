@@ -564,3 +564,139 @@ Updated only `PROJECT_CONTEXT.md`, `VALUATION_DESIGN.md` and
 `DEVELOPMENT_LOG.md`; added `DATABASE_REFERENCE.md`. No other documentation
 file is to be changed as part of this update. The database itself was not
 modified by the audit or documentation work.
+
+
+## 17. 13 December 2026 — Controlled live quote refresh and market sessions
+
+### Requirement
+
+The current valuation needs more recent traded-security prices without
+unnecessarily polling providers when exchanges are closed. Quote refresh
+must not overwrite a newer cached observation with an older or equal
+provider response.
+
+Mutual funds must continue to use their published NAV history rather than
+being included in the live traded-security quote batch.
+
+### Design decisions
+
+- Only `STOCK` and `ETF` instruments participate in the live quote batch.
+- Mutual-fund NAV history remains part of the independent history refresh.
+- Quote refresh is sequential, with a one-second delay between eligible
+  securities.
+- A 60-second server-side cooldown limits refresh frequency.
+- A PostgreSQL advisory lock prevents concurrent batch execution.
+- Cooldown completion is persisted only after a completed batch.
+- Market-session checks run before a provider request.
+- Unsupported currencies fail closed.
+
+### Quote outcome classification
+
+The service now distinguishes:
+
+- `success`: newer quote accepted and saved.
+- `unchanged`: valid quote received but rejected by the strict timestamp
+  guard because it is equal to or older than the cached observation.
+- `no_data`: provider returned no usable quote.
+- `failed`: provider request or processing failed.
+
+This supersedes the earlier `no_data` classification for an older/equal
+quote. The database timestamp guard itself is unchanged.
+
+### Exchange-session implementation
+
+Added `market_data/market_sessions.py`.
+
+- NSE (`XNSE`): 09:15–15:30 Asia/Kolkata.
+- US equities (`XNYS`): 09:30–16:00 America/New_York.
+- Weekends and full exchange holidays are skipped.
+- US half-days are read using the lowercase `half_day` category and use
+  a 13:00 New York close.
+- Holiday calendars are cached by market, year and category.
+- Unsupported currencies and invalid timezone-naive test timestamps
+  are rejected safely.
+
+The implementation uses `holidays>=0.90,<1`. The installed version
+verified on the development server was 0.110. Its XNYS calendar returned
+the 2026 half-days 27 November and 24 December.
+
+Special sessions and ad-hoc exchange schedule changes are not automatically
+guaranteed by the standard calendar implementation.
+
+### Endpoint and persistence
+
+Added the batch endpoint:
+
+`POST /api/market-data/quotes/refresh`
+
+The route uses a PostgreSQL advisory lock and a 60-second persisted cooldown
+in `market_data_refresh_state`.
+
+The migration file is:
+
+`migrations/20261212_add_market_data_refresh_state.sql`
+
+The table and its `refresh_key` and `last_completed_at` columns were
+confirmed present during the database preflight. Do not infer deployment
+or migration execution solely from the presence of the local migration file.
+
+Expected route outcomes:
+
+- HTTP 200: batch completed.
+- HTTP 202: another refresh owns the advisory lock.
+- HTTP 429: cooldown is active.
+- HTTP 500: refresh execution failed.
+
+### Files changed or added
+
+Modified:
+- `market_data/flask_routes.py`
+- `market_data/service.py`
+- `requirements.txt`
+- `tests/test_flask_routes.py`
+- `tests/test_service.py`
+
+Added:
+- `market_data/market_sessions.py`
+- `market_data/quote_batch.py`
+- `migrations/20261212_add_market_data_refresh_state.sql`
+- `tests/test_market_sessions.py`
+- `tests/test_quote_batch.py`
+- `tests/test_quote_refresh_route.py`
+
+### Test and validation results
+
+- Market-session tests: 10 passed.
+- Full Python unittest suite: **217 tests passed**.
+- Python compilation: passed.
+- `git diff --check`: passed.
+- The route test uses a mocked open market session so it remains
+  deterministic on weekends and outside exchange hours.
+- Tests cover quote result classification, batch filtering, market
+  closures, cooldown, advisory locking and route responses.
+
+### Deployment and Git status
+
+This is a local working-tree checkpoint.
+
+- Flask has not been restarted for this increment.
+- No deployment is claimed.
+- No commit or push is recorded.
+- The dashboard's visibility-aware browser polling is still separate
+  frontend work.
+- The protected `reset_portfolio_data.sh` remains outside the scope of
+  this change and must not be inspected, modified, staged, committed,
+  executed or deleted.
+
+
+### Final review verification — 21 December 2026
+
+- Full Python unittest suite before final hardening: 219 tests passed.
+- Database preflight confirmed `portfolio_api` can access the existing
+  `market_data_refresh_state` table with the required SELECT, INSERT and
+  UPDATE privileges.
+- Additional batch validation covers numeric-string security IDs and
+  malformed active-association counts.
+- No migration execution, service restart, commit or push was performed.
+
+- Final full Python unittest suite: **221 tests passed**.

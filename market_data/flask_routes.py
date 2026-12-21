@@ -6,9 +6,14 @@ from flask import Blueprint, jsonify, request
 
 from market_data.service import MarketDataService
 from market_data.storage import MarketDataStorage
+from market_data.quote_batch import QuoteBatchRunner
 
 
 SUPPORTED_INSTRUMENT_TYPES = {"STOCK", "ETF", "MUTUAL_FUND"}
+QUOTE_REFRESH_LOCK_NAMESPACE = 20261212
+QUOTE_REFRESH_LOCK_ID = 601
+QUOTE_REFRESH_COOLDOWN_SECONDS = 60
+QUOTE_REFRESH_KEY = "dashboard_quotes"
 
 SECURITY_LOOKUP_SQL = """
     SELECT
@@ -47,9 +52,14 @@ def create_market_data_blueprint(
         url_prefix="/api/market-data",
     )
 
+    storage = MarketDataStorage(connection_factory)
     if market_data_service is None:
-        storage = MarketDataStorage(connection_factory)
         market_data_service = MarketDataService(storage)
+
+    quote_batch_runner = QuoteBatchRunner(
+        market_data_service,
+        delay_seconds=1.0,
+    )
 
     def load_security(security_id):
         """Load one unambiguous active security/account association."""
@@ -121,7 +131,7 @@ def create_market_data_blueprint(
             payload["error"] = result.error
 
         http_status = (
-            200 if result.status in {"success", "no_data"} else 502
+            200 if result.status in {"success", "unchanged", "no_data"} else 502
         )
 
         return jsonify(payload), http_status
@@ -213,5 +223,127 @@ def create_market_data_blueprint(
             "quote",
             result,
         )
+
+
+    @blueprint.post("/quotes/refresh")
+    def refresh_active_quotes():
+        """Refresh active portfolio quotes with a shared cooldown."""
+        with connection_factory() as lock_connection:
+            lock_acquired = False
+
+            try:
+                with lock_connection.cursor() as cursor:
+                    cursor.execute(
+                        """
+                        SELECT pg_try_advisory_lock(%s, %s) AS acquired
+                        """,
+                        (
+                            QUOTE_REFRESH_LOCK_NAMESPACE,
+                            QUOTE_REFRESH_LOCK_ID,
+                        ),
+                    )
+                    lock_acquired = cursor.fetchone()["acquired"]
+
+                if not lock_acquired:
+                    return jsonify({
+                        "status": "already_running",
+                        "message": "A quote refresh is already running.",
+                    }), 202
+
+                # Session-level advisory locks survive transaction commits.
+                lock_connection.commit()
+
+                with lock_connection.cursor() as cursor:
+                    cursor.execute(
+                        """
+                        SELECT GREATEST(
+                            0,
+                            CEIL(EXTRACT(EPOCH FROM (
+                                last_completed_at
+                                + (%s * INTERVAL '1 second')
+                                - NOW()
+                            )))::int
+                        ) AS retry_after_seconds
+                        FROM market_data_refresh_state
+                        WHERE refresh_key = %s
+                        """,
+                        (
+                            QUOTE_REFRESH_COOLDOWN_SECONDS,
+                            QUOTE_REFRESH_KEY,
+                        ),
+                    )
+                    cooldown_row = cursor.fetchone()
+
+                # Finish the cooldown-read transaction before provider calls.
+                lock_connection.commit()
+
+                if (
+                    cooldown_row
+                    and cooldown_row["retry_after_seconds"] > 0
+                ):
+                    return jsonify({
+                        "status": "cooldown",
+                        "retry_after_seconds": (
+                            cooldown_row["retry_after_seconds"]
+                        ),
+                    }), 429
+
+                securities = storage.get_active_market_data_securities()
+                report = quote_batch_runner.execute(securities)
+
+                # Persist cooldown only after the batch completes.
+                with lock_connection.cursor() as cursor:
+                    cursor.execute(
+                        """
+                        INSERT INTO market_data_refresh_state (
+                            refresh_key,
+                            last_completed_at
+                        )
+                        VALUES (%s, NOW())
+                        ON CONFLICT (refresh_key)
+                        DO UPDATE SET
+                            last_completed_at = EXCLUDED.last_completed_at
+                        """,
+                        (QUOTE_REFRESH_KEY,),
+                    )
+
+                lock_connection.commit()
+
+                return jsonify({
+                    "status": "completed",
+                    "cooldown_seconds": QUOTE_REFRESH_COOLDOWN_SECONDS,
+                    **report,
+                }), 200
+
+            except Exception as exc:
+                lock_connection.rollback()
+                return jsonify({
+                    "status": "failed",
+                    "error": str(exc),
+                }), 500
+
+            finally:
+                if lock_acquired:
+                    try:
+                        # Recover from any unfinished or failed transaction.
+                        lock_connection.rollback()
+
+                        with lock_connection.cursor() as cursor:
+                            cursor.execute(
+                                """
+                                SELECT pg_advisory_unlock(%s, %s)
+                                """,
+                                (
+                                    QUOTE_REFRESH_LOCK_NAMESPACE,
+                                    QUOTE_REFRESH_LOCK_ID,
+                                ),
+                            )
+
+                        lock_connection.commit()
+
+                    except Exception:
+                        # Closing the connection releases any remaining
+                        # session-level advisory lock.
+                        lock_connection.rollback()
 
     return blueprint

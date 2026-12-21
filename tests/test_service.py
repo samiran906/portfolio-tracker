@@ -485,7 +485,7 @@ class StructuredRefreshResultTests(unittest.TestCase):
         self.assertIn("offline", result.error)
         self.storage.save_quote.assert_not_called()
 
-    def test_quote_with_older_timestamp_is_reported_as_no_data(self):
+    def test_quote_with_older_timestamp_is_reported_as_unchanged(self):
         self.yahoo.get_latest_quote.return_value = MarketQuote(
             price=Decimal("100"),
             quote_time=datetime(2026, 10, 27, tzinfo=timezone.utc),
@@ -495,9 +495,10 @@ class StructuredRefreshResultTests(unittest.TestCase):
 
         result = self.service.refresh_quote_result(self.security)
 
-        self.assertEqual(result.status, "no_data")
+        self.assertEqual(result.status, "unchanged")
         self.assertEqual(result.records_written, 0)
         self.assertEqual(result.provider, "Yahoo Finance")
+        self.assertFalse(result.succeeded)
 
     def test_invalid_security_id_is_reported_without_raising(self):
         security = {**self.security, "security_id": "not-an-id"}

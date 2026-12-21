@@ -1,6 +1,6 @@
 # Portfolio Tracker — Project Context
 
-**Last updated:** 12 December 2026 (Asia/Kolkata)
+**Last updated:** 13 December 2026 (Asia/Kolkata)
 **Repository:** [samiran906/portfolio-tracker](https://github.com/samiran906/portfolio-tracker)  
 **Default branch:** \`main\`  
 **Last verified application/deployment checkpoint:** \`a4a4ccd\` — Add bank balance tracking and portfolio valuation improvements
@@ -424,3 +424,130 @@ will establish. Document newly discovered facts to avoid repeating queries
 in future development sessions.
 
 This rule applies to every new chat and every future development task.
+
+
+## 11. 13 December 2026 — Live quote refresh implementation
+
+### Objective
+
+Introduce a controlled server-side quote refresh mechanism for the current
+portfolio valuation. Refreshes should be limited to supported traded
+instruments and active exchange sessions. The historical daily price/NAV
+pipeline remains independent.
+
+### Quote result semantics
+
+The quote refresh service distinguishes four outcomes:
+
+| Status | Meaning |
+|---|---|
+| `success` | A newer quote was accepted and saved. |
+| `unchanged` | A valid quote was received, but its timestamp was equal to or older than the cached quote. |
+| `no_data` | The provider returned no usable quote. |
+| `failed` | The provider request or quote processing failed. |
+
+The strict timestamp guard in `security_quotes` remains unchanged:
+only a strictly newer `quote_time` can replace the cached quote.
+
+A rejected older/equal quote is not a provider no-data event. It is reported
+as `unchanged`, with zero records written.
+
+### Quote batch scope
+
+- Live quote refresh is restricted to `STOCK` and `ETF`.
+- `MUTUAL_FUND` instruments are excluded from the quote batch.
+- Mutual-fund daily NAV history continues through the existing history
+  refresh pipeline.
+- The batch checks that a security has one unambiguous active association.
+- Provider refreshes are sequential, with a one-second delay between
+  eligible securities.
+- Existing provider routing and fallback rules remain in
+  `market_data/service.py`.
+
+### Exchange sessions
+
+`market_data/market_sessions.py` provides exchange-session checks.
+
+| Market | Calendar | Regular session |
+|---|---|---|
+| Indian equities | XNSE | 09:15–15:30 Asia/Kolkata |
+| US equities | XNYS | 09:30–16:00 America/New_York |
+
+The calendar checks weekends and full exchange holidays. US half-days use
+the `half_day` category and close at 13:00 New York time.
+
+Unsupported currencies fail closed and are skipped rather than sent to a
+provider without a known market session.
+
+These are standard-session checks. Special sessions and ad-hoc exchange
+announcements, including special Indian sessions, are not automatically
+guaranteed by this implementation and may require calendar updates.
+
+### Refresh endpoint and concurrency
+
+- Endpoint: `POST /api/market-data/quotes/refresh`
+- Cooldown: 60 seconds.
+- PostgreSQL advisory locking prevents concurrent batch execution.
+- Completion time is persisted in `market_data_refresh_state`.
+- The cooldown is recorded only after a completed batch.
+- A lock already held returns HTTP 202.
+- An active cooldown returns HTTP 429.
+- A completed batch returns HTTP 200.
+- An execution error returns HTTP 500.
+
+The migration file is
+`migrations/20261212_add_market_data_refresh_state.sql`.
+The presence of `market_data_refresh_state` and its
+`refresh_key` / `last_completed_at` columns was verified during the
+development preflight.
+
+### Files involved
+
+- `market_data/service.py` — quote outcome classification.
+- `market_data/flask_routes.py` — refresh endpoint and locking/cooldown.
+- `market_data/quote_batch.py` — eligible-security filtering and batch results.
+- `market_data/market_sessions.py` — exchange sessions and holiday checks.
+- `requirements.txt` — `holidays>=0.90,<1`.
+- `tests/test_service.py`
+- `tests/test_flask_routes.py`
+- `tests/test_quote_batch.py`
+- `tests/test_quote_refresh_route.py`
+- `tests/test_market_sessions.py`
+
+### Verification — 13 December 2026
+
+- Full Python unittest suite: **217 tests passed**.
+- Market-session tests: 10 passed.
+- Python compilation: passed.
+- `git diff --check`: passed.
+- NSE and XNYS full holiday calendars loaded successfully using
+  `holidays==0.110`.
+- XNYS half-day lookup verified for 27 November and 24 December 2026.
+- The route test simulates an open market session so it is deterministic
+  on weekends and outside trading hours.
+
+This is a local working-tree implementation checkpoint. It is not yet
+recorded as committed, pushed or deployed. Flask has not been restarted
+for this increment.
+
+### Remaining work
+
+1. Update and review project documentation and the final source diff.
+2. Recheck the migration's application status before treating the database
+   change as deployed.
+3. Obtain explicit approval before restarting Flask.
+4. After restart, verify the refresh endpoint and quote-cache behavior.
+5. Dashboard browser polling while visible remains separate frontend work;
+   this implementation does not itself implement browser polling or SSE.
+
+
+### Final review checkpoint — 21 December 2026
+
+- Database preflight connected as `portfolio_api`.
+- `market_data_refresh_state` and both expected columns exist.
+- Required SELECT, INSERT and UPDATE privileges are present.
+- Additional batch validation covers numeric-string security IDs and
+  malformed active-association counts.
+- The 219-test suite passed before these final two regression tests were
+  added; the final full Python unittest suite passed: 221 tests.
+- No service restart, commit, push or migration execution has occurred.
