@@ -833,3 +833,34 @@ instrumentation has been removed from `app.py`.
 The protected `reset_portfolio_data.sh` is outside the scope of this
 work and must not be inspected, modified, staged, committed, executed
 or deleted.
+
+## 23 December 2026 — Cached quote overlay on initial dashboard load
+
+### Implementation
+
+- Updated `static/js/dashboard.js` so the dashboard renders historical
+  data first, then immediately requests `GET /api/dashboard/current`.
+- The current endpoint reads the latest persisted quote data; this initial
+  request does not trigger a provider refresh.
+- The returned current valuation is applied to the dashboard, including
+  portfolio metrics and individual holdings.
+- If the current-valuation request fails, the successfully rendered
+  historical dashboard remains available.
+- The existing delayed provider refresh remains in place: 8 seconds after
+  initial loading completes, followed by the 65-second refresh cycle.
+- Existing visibility-aware pause/resume behaviour is retained.
+
+### Verification
+
+- Full Python unittest suite: **232 tests passed**.
+- `node --check static/js/dashboard.js`: passed.
+- `git diff --check`: passed.
+- Browser hard-refresh validation confirmed that persisted current values
+  appear without waiting for the next provider refresh.
+- No API or database changes were required.
+- No Flask restart was required for this static JavaScript change.
+
+### Git status
+
+The dashboard change and this documentation update are local working-tree
+changes. They have not been committed or pushed at this checkpoint.

@@ -659,3 +659,24 @@ Do not inspect, execute, modify, stage, commit, delete or otherwise touch
 `reset_portfolio_data.sh`. Stage explicit reviewed paths only. Do not
 commit or push the current local dashboard timing changes without
 the user's explicit approval.
+
+### 23 December 2026 — Initial cached-quote dashboard load
+
+The dashboard now overlays the latest persisted current valuation
+immediately after rendering historical dashboard data.
+
+- Initial read: `GET /api/dashboard`.
+- Cached current-value read: `GET /api/dashboard/current`.
+- The cached read does not invoke market-data providers.
+- If the cached read fails, historical dashboard data remains visible.
+- The next provider refresh is delayed by 8 seconds after initial loading
+  completes; subsequent refreshes use the existing 65-second interval.
+- Browser visibility-aware pause/resume remains enabled.
+- The full Python test suite passed: **232 tests**.
+- JavaScript syntax and Git whitespace checks passed.
+- Browser hard-refresh validation confirmed the expected behaviour.
+- No database migration, API change or service restart was needed.
+
+The implementation and documentation changes are local and have not yet
+been committed or pushed. Review the working tree before the next Git
+checkpoint.

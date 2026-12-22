@@ -513,7 +513,27 @@ async function loadDashboard() {
         allHoldings = data.securities || [];
         renderHoldings(allHoldings);
 
-        setStatus("Updated", "success");
+        // Historical data is now visible. Overlay the latest persisted
+        // quotes without triggering another provider refresh.
+        try {
+            const currentData = await fetchCurrentValuation();
+            applyCurrentValuation(currentData);
+
+            if (currentData.status === "INCOMPLETE") {
+                setStatus("Live · Incomplete data", "");
+            } else {
+                setStatus("Live · Latest available", "success");
+            }
+        } catch (currentError) {
+            // A current-valuation failure must not invalidate the
+            // successfully rendered historical dashboard.
+            console.warn(
+                "Initial current valuation unavailable; historical dashboard retained:",
+                currentError
+            );
+            setStatus("Updated", "success");
+        }
+
         errorMessage.classList.add("hidden");
         return true;
     } catch (error) {
