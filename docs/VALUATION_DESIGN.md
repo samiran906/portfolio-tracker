@@ -580,3 +580,84 @@ The provider-provenance migration and live persistence verification are
 recorded in `DATABASE_CHANGELOG.md` and `DEVELOPMENT_LOG.md`.
 
 The current valuation builder and API are implemented as described in Section 9. They are a read-only latest-observation snapshot, not a live feed. Existing historical/as-of-date functions must retain their reproducible behaviour.
+
+## 10. Live XIRR and daily performance — 22 December 2026
+
+The current dashboard now combines the separate latest/current valuation
+path with live performance metrics. This extends the earlier Phase 2
+implementation; it does not replace historical as-of-date valuation.
+
+### Live XIRR
+
+- `migrations/20261222_add_live_xirr_solver.sql` adds the reusable
+  `public.calculate_xirr_from_cash_flows(date[], numeric[])` solver.
+- The migration was applied to the development database and verified.
+  A one-year cash flow of -100 followed by +110 returned 10%.
+- `live_performance.py` calculates current XIRR for the portfolio, accounts
+  and securities using the relevant historical cash-flow generators and
+  current terminal valuations.
+- The existing terminal valuation row is not counted twice: the live
+  calculation uses the historical cash flows and supplies the current
+  terminal value.
+- Historical XIRR functions were not changed by the live-XIRR migration.
+
+### Live daily performance
+
+`live_daily_metrics.py` calculates daily changes against the previous
+market-date valuation, accounting for applicable external flows. The
+current response includes portfolio, account and security daily metrics,
+as well as retirement and net-worth daily changes.
+
+The account daily changes were reconciled to the portfolio daily change
+during development verification. Balance-only retirement accounts are
+included in net-worth reporting, not portfolio value.
+
+### API and frontend integration
+
+`GET /api/dashboard/current` now returns current valuation together with
+live XIRR and daily performance fields. `current_valuation.py` assembles
+the response; `live_performance.py` and `live_daily_metrics.py` supply
+the performance calculations.
+
+The historical `GET /api/dashboard` endpoint remains a separate path.
+The frontend renders its historical dashboard first, then schedules the
+live quote-refresh workflow after an 8-second initial delay. The intended
+polling interval is 65 seconds. Refresh timers are paused while the
+browser tab is hidden and resume after a short delay when visible again.
+
+The quote-refresh endpoint has a 60-second server-side cooldown:
+HTTP 200 means the batch completed, HTTP 202 means another batch holds
+the lock, and HTTP 429 means the cooldown is active. A 429 cooldown
+response is not by itself evidence of a provider failure.
+
+### Verification
+
+- Full Python unittest suite at commit `982608b`: 232 tests passed.
+- `GET /api/dashboard/current` returned HTTP 200 with status `COMPLETE`.
+- Portfolio, account and security XIRR and daily-change fields were
+  visually checked in the dashboard.
+- The live-XIRR SQL solver was smoke-tested in PostgreSQL.
+
+### Historical XIRR performance investigation
+
+Profiling of `GET /api/dashboard` measured approximately 2.74 seconds
+for the endpoint in the development environment. The account-summary
+and classification-summary SQL plans took approximately 948 ms and
+827 ms respectively. The plans indicated that historical XIRR calculations
+and repeated cash-flow generation were major contributors.
+
+The historical XIRR optimization migration
+`migrations/20261222_optimize_historical_xirr.sql` changes the account
+and classification XIRR wrappers to generate their cash-flow arrays
+once and call the shared solver. It also preserves the earliest
+non-NULL cash-flow date as the base date.
+
+The migration was applied to the development database. PostgreSQL
+function-definition inspection confirmed that both historical wrappers
+use the shared solver. Exact-result comparisons against the original
+functions matched for all tested account and classification cases,
+including matching NULL results. Five post-migration GET /api/dashboard requests returned HTTP 200
+and averaged 1.413 seconds, compared with the earlier observed baseline
+of approximately 2.74 seconds (an observed improvement of approximately
+48.4%). This is an observed before/after comparison in the development
+environment, not a controlled benchmark.

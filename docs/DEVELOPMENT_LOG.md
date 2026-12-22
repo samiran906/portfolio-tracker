@@ -755,3 +755,81 @@ This is a local working-tree checkpoint.
   by itself confirm the complete US batch-refresh persistence path.
 - No commit or push has been performed at this checkpoint.
 \n
+
+## 22–23 December 2026 — Live XIRR, daily metrics and dashboard performance
+
+### Live performance implementation
+
+Added and integrated:
+
+- `live_performance.py` — current portfolio, account and security XIRR.
+- `live_daily_metrics.py` — current daily performance calculations.
+- `migrations/20261222_add_live_xirr_solver.sql` — reusable PostgreSQL
+  XIRR solver.
+- Updated `current_valuation.py` and `static/js/dashboard.js` to expose
+  and display the live performance fields.
+
+The live calculation uses historical cash-flow generators with current
+terminal valuations. It avoids counting the old terminal valuation and
+the current terminal valuation together.
+
+Daily changes compare current values with the previous market-date
+values and account for applicable external flows. Account daily changes
+were reconciled to the portfolio daily change during verification.
+
+### Validation and Git checkpoint
+
+- Full Python unittest suite: **232 tests passed**.
+- Python imports and Node JavaScript syntax checks passed.
+- `GET /api/dashboard/current` returned HTTP 200 and `COMPLETE`.
+- Dashboard XIRR and daily-change fields were visually verified.
+- Commit `982608b` (`Add live XIRR and daily performance metrics`)
+  was pushed to `origin/main`.
+
+### Initial dashboard load and refresh timing
+
+The frontend now leaves the historical dashboard undisturbed initially
+and schedules the live refresh workflow after 8 seconds. The refresh
+interval is 65 seconds. Refresh timers pause while the browser tab is
+hidden and resume after a short delay when it becomes visible.
+
+The quote endpoint's 429 response represents its server-side cooldown;
+202 represents an already-running batch. These are distinct from
+provider failures.
+
+The timing changes are currently local working-tree changes and have
+not been committed or pushed at this checkpoint.
+
+### Historical dashboard query profiling
+
+The historical `GET /api/dashboard` endpoint measured approximately
+2.74 seconds in the development environment.
+
+The account-summary and classification-summary query plans measured
+approximately 948 ms and 827 ms. Their plans show historical XIRR and
+cash-flow processing as significant contributors. The investigation
+also found that the historical XIRR functions regenerate cash flows
+during Newton iterations.
+
+The migration `20261222_optimize_historical_xirr.sql` changes
+the account and classification wrappers to generate cash-flow arrays
+once and use the shared solver. Exact-result comparisons against the
+existing functions matched for the tested account and classification
+cases. The migration was subsequently applied to the development database.
+PostgreSQL inspection confirmed that both wrapper functions use the
+shared solver. The exact-result comparisons remain valid. Five post-migration
+GET /api/dashboard requests returned HTTP 200 and averaged 1.413 seconds,
+compared with the earlier observed baseline of approximately 2.74 seconds
+(an observed improvement of approximately 48.4%). This is not a controlled
+benchmark.
+
+### Working-tree state at documentation update
+
+The live XIRR/daily metrics implementation is committed at `982608b`.
+The dashboard timing changes and historical-XIRR optimization
+migration remain local and uncommitted. Temporary query-profiling
+instrumentation has been removed from `app.py`.
+
+The protected `reset_portfolio_data.sh` is outside the scope of this
+work and must not be inspected, modified, staged, committed, executed
+or deleted.

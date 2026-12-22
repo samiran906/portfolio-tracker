@@ -613,3 +613,29 @@ A code-only change does not require regeneration.
 For a feature-specific database question, consult this snapshot and the
 database changelog first. Inspect the live database only when the recorded
 state is insufficient or potentially out of date.
+
+## 15. XIRR solver extension — 22 December 2026
+
+The 8 December 2026 function inventory above is a historical inventory
+snapshot, not a complete list of functions added later.
+
+Migration `20261222_add_live_xirr_solver.sql` adds:
+
+`public.calculate_xirr_from_cash_flows(p_entry_dates date[], p_amounts numeric[])`
+
+This reusable numerical solver accepts paired date and amount arrays.
+It returns NULL when the inputs do not contain both positive and negative
+cash flows, and raises an exception for mismatched array cardinalities.
+The live performance layer uses it for current portfolio, account and
+security XIRR calculations.
+
+The migration was applied and verified in the development database.
+
+Migration `20261222_optimize_historical_xirr.sql` was applied to the
+development database. Database function definitions were inspected and
+confirmed that both account and classification XIRR wrappers use the
+shared solver after generating each cash-flow series once.
+
+The detailed function definitions in `DATABASE_SCHEMA_REFERENCE.sql`
+remain tied to the snapshot date stated in that file. Regenerate and review that reference as a separate documentation task
+when the database function inventory is next refreshed.

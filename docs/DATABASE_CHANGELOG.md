@@ -279,3 +279,58 @@ views, constraints or sample rows. Save new findings here.
 - Preserve the existing historical valuation and XIRR functions.
 - Add any new SQL migration and verification record before considering
   current valuation implementation complete.
+
+## 10. 22 December 2026 — Live XIRR and daily performance
+
+### Applied and verified migration
+
+| Migration | Status | Purpose |
+|---|---|---|
+| `20261222_add_live_xirr_solver.sql` | APPLIED / VERIFIED | Adds reusable `public.calculate_xirr_from_cash_flows(date[], numeric[])` |
+
+The shared solver was applied to the development database. Its
+registration was checked and a smoke test using cash flows of -100 and
++110 one year apart returned 0.10.
+
+The solver supports the live XIRR calculations without changing the
+existing historical XIRR functions in this migration.
+
+### Historical XIRR optimization — applied and verified
+
+| Migration | Status | Purpose |
+|---|---|---|
+| `20261222_optimize_historical_xirr.sql` | APPLIED / VERIFIED | Reuses the shared solver for account and classification historical XIRR |
+
+The migration replaces the repeated Newton-loop implementations
+in `get_account_xirr_as_of_date` and
+`get_classification_xirr_as_of_date` with wrappers that generate the
+cash-flow arrays once and call `calculate_xirr_from_cash_flows`.
+
+Before application, retain the original historical semantics:
+the base date is the earliest non-NULL entry date, even if that row's
+amount is NULL. NULL amounts are ignored in sign checks and NPV
+calculations.
+
+Read-only comparisons against the existing functions matched exactly
+for all tested account and classification XIRR values, including NULL
+results. The migration was applied to the development database. PostgreSQL
+function-definition inspection confirmed that both wrappers use the
+shared solver. The earlier exact-result comparisons matched all tested
+account and classification values, including NULL results. Five post-migration requests to GET /api/dashboard returned HTTP 200,
+with an average response time of 1.413 seconds. The earlier observed
+baseline was approximately 2.74 seconds, an improvement of approximately
+48.4%. This is an observed before/after comparison in the development
+environment, not a controlled benchmark.
+
+### Current database implementation status
+
+The current valuation endpoint now includes live portfolio, account and
+security XIRR and daily performance metrics. These are application-layer
+calculations using the shared solver and existing cash-flow generators;
+they are now backed by the applied shared-solver implementation.
+The historical optimization migration is also applied and verified.
+
+The older planned-work entries in Section 6 describe the state at their
+original checkpoint. The current valuation and live quote-refresh
+implementation is documented in the later development records and
+`VALUATION_DESIGN.md`.

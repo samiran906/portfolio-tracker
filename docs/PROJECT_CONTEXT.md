@@ -598,3 +598,64 @@ The intended tracked implementation and test files at this checkpoint are:
 
 Existing backup and other untracked files are intentionally left untouched.
 \n
+
+## Latest project checkpoint — 23 December 2026
+
+### Repository and deployed development features
+
+The current GitHub checkpoint is:
+
+`982608b` — `Add live XIRR and daily performance metrics`
+
+This commit is on `main` and `origin/main`. It includes the live XIRR
+and daily-performance implementation. The full Python test suite passed
+with **232 tests** at that checkpoint.
+
+The current dashboard endpoint, `GET /api/dashboard/current`, returns
+current valuation, live portfolio/account/security XIRR, daily metrics,
+retirement and net-worth values, and data-quality information. The
+dashboard was visually checked and the endpoint returned HTTP 200 with
+status `COMPLETE`.
+
+### Current local work — not committed
+
+- `static/js/dashboard.js`: initial live-refresh delay of 8 seconds and
+  refresh interval of 65 seconds. Visibility-aware pause/resume remains
+  in place.
+- `migrations/20261222_optimize_historical_xirr.sql`: applied
+  optimization of historical account and classification XIRR.
+
+The optimization migration has been applied to the development
+database. PostgreSQL function-definition inspection confirmed that both
+historical wrappers use the shared solver. Comparisons against the
+original functions matched for all tested account and classification
+results, including NULL results. Five post-migration GET /api/dashboard requests returned HTTP 200
+and averaged 1.413 seconds, compared with the earlier observed baseline
+of approximately 2.74 seconds (an observed improvement of approximately
+48.4%). This is not a controlled benchmark.
+
+Temporary query-profiling instrumentation has been removed from
+`app.py`. The profiling investigation measured the historical
+`GET /api/dashboard` endpoint at approximately 2.74 seconds and
+identified account and classification XIRR calculations as major
+contributors.
+
+### Database migration status
+
+- `20261222_add_live_xirr_solver.sql`: applied and verified in the
+  development database.
+- `20261222_optimize_historical_xirr.sql`: applied and verified.
+
+The 8 December database schema inventory and schema-reference snapshot
+are historical snapshots. They do not include later function additions.
+
+### Continuity and safety
+
+The older dated checkpoints in this document remain historical records.
+Use this latest checkpoint for current repository status, while checking
+the actual working tree and database before further changes.
+
+Do not inspect, execute, modify, stage, commit, delete or otherwise touch
+`reset_portfolio_data.sh`. Stage explicit reviewed paths only. Do not
+commit or push the current local dashboard timing changes without
+the user's explicit approval.

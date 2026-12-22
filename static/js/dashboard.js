@@ -19,7 +19,8 @@ let allHoldings = [];
 let activeHoldingsAccount = "all";
 
 
-const LIVE_REFRESH_INTERVAL_MS = 60_000;
+const LIVE_REFRESH_INTERVAL_MS = 65_000;
+const LIVE_INITIAL_REFRESH_DELAY_MS = 8_000;
 
 let liveRefreshTimer = null;
 let liveRefreshInFlight = false;
@@ -472,13 +473,8 @@ function startLiveUpdates() {
     if (liveUpdatesStarted) return;
     liveUpdatesStarted = true;
 
-    // First display the latest persisted valuation without waiting for NSE.
-    runLiveRefresh(false).then(() => {
-        if (document.visibilityState === "visible") {
-            clearTimeout(liveRefreshTimer);
-            runLiveRefresh(true);
-        }
-    });
+    // Let the historical dashboard remain undisturbed during initial load.
+    scheduleLiveRefresh(LIVE_INITIAL_REFRESH_DELAY_MS);
 }
 
 document.addEventListener("visibilitychange", () => {
@@ -487,11 +483,10 @@ document.addEventListener("visibilitychange", () => {
         return;
     }
 
-    clearTimeout(liveRefreshTimer);
-
     if (liveRefreshInFlight) return;
 
-    runLiveRefresh(true);
+    // Resume with a short delay instead of triggering an immediate quote refresh.
+    scheduleLiveRefresh(LIVE_INITIAL_REFRESH_DELAY_MS);
 });
 
 async function loadDashboard() {
