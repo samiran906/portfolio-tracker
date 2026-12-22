@@ -60,6 +60,7 @@ class YahooHistoryTests(unittest.TestCase):
 
         _, kwargs = ticker.history.call_args
         self.assertEqual(kwargs["end"], "2026-10-28")
+        self.assertEqual(kwargs["interval"], "1d")
 
     @patch("market_data.providers.yfinance_provider.yf.Ticker")
     def test_empty_history_returns_empty_list(self, ticker_factory):
@@ -99,7 +100,9 @@ class YahooHistoryTests(unittest.TestCase):
 
 class YahooQuoteTests(unittest.TestCase):
     @patch("market_data.providers.yfinance_provider.yf.Ticker")
-    def test_latest_quote_uses_latest_daily_close(self, ticker_factory):
+    def test_latest_quote_uses_latest_intraday_bar_and_utc_timestamp(
+        self, ticker_factory
+    ):
         ticker = MagicMock()
         ticker_factory.return_value = ticker
         ticker.fast_info = {
@@ -109,12 +112,15 @@ class YahooQuoteTests(unittest.TestCase):
         }
         ticker.history.return_value = pd.DataFrame(
             {
-                "Open": [198.0],
-                "High": [201.0],
-                "Low": [197.0],
-                "Close": [200.25],
+                "Open": [198.0, 199.0],
+                "High": [199.0, 201.0],
+                "Low": [197.0, 198.5],
+                "Close": [198.5, 200.25],
             },
-            index=pd.DatetimeIndex(["2026-10-26"]),
+            index=pd.DatetimeIndex(
+                ["2026-10-26 10:35:00", "2026-10-26 10:36:00"],
+                tz="America/New_York",
+            ),
         )
 
         quote = YahooFinanceProvider().get_latest_quote("AAPL")
@@ -123,10 +129,71 @@ class YahooQuoteTests(unittest.TestCase):
         self.assertEqual(quote.price, Decimal("200.25"))
         self.assertEqual(quote.currency, "USD")
         self.assertEqual(quote.previous_close, Decimal("198.5"))
-        self.assertIsNotNone(quote.quote_time.tzinfo)
-        self.assertEqual(quote.quote_time, datetime(
-            2026, 10, 26, 4, 0, tzinfo=timezone.utc
-        ))
+        self.assertEqual(
+            quote.quote_time,
+            datetime(2026, 10, 26, 14, 36, tzinfo=timezone.utc),
+        )
+
+        _, kwargs = ticker.history.call_args
+        self.assertEqual(kwargs["period"], "1d")
+        self.assertEqual(kwargs["interval"], "1m")
+
+    @patch("market_data.providers.yfinance_provider.yf.Ticker")
+    def test_naive_intraday_timestamp_uses_exchange_timezone(
+        self, ticker_factory
+    ):
+        ticker = MagicMock()
+        ticker_factory.return_value = ticker
+        ticker.fast_info = {
+            "currency": "USD",
+            "timezone": "America/New_York",
+        }
+        ticker.history.return_value = pd.DataFrame(
+            {"Close": [200.25]},
+            index=pd.DatetimeIndex(["2026-10-26 10:35:00"]),
+        )
+
+        quote = YahooFinanceProvider().get_latest_quote("AAPL")
+
+        self.assertEqual(
+            quote.quote_time,
+            datetime(2026, 10, 26, 14, 35, tzinfo=timezone.utc),
+        )
+
+    @patch("market_data.providers.yfinance_provider.yf.Ticker")
+    def test_naive_timestamp_falls_back_to_utc_without_exchange_timezone(
+        self, ticker_factory
+    ):
+        ticker = MagicMock()
+        ticker_factory.return_value = ticker
+        ticker.fast_info = {"currency": "USD"}
+        ticker.history.return_value = pd.DataFrame(
+            {"Close": [200.25]},
+            index=pd.DatetimeIndex(["2026-10-26 10:35:00"]),
+        )
+
+        quote = YahooFinanceProvider().get_latest_quote("AAPL")
+
+        self.assertEqual(
+            quote.quote_time,
+            datetime(2026, 10, 26, 10, 35, tzinfo=timezone.utc),
+        )
+
+    @patch("market_data.providers.yfinance_provider.yf.Ticker")
+    def test_invalid_latest_intraday_close_is_an_error(self, ticker_factory):
+        ticker = MagicMock()
+        ticker_factory.return_value = ticker
+        ticker.fast_info = {"currency": "USD"}
+        ticker.history.return_value = pd.DataFrame(
+            {"Close": [0]},
+            index=pd.DatetimeIndex(
+                ["2026-10-26 10:35:00"],
+                tz="America/New_York",
+            ),
+        )
+
+        with self.assertRaises(MarketDataError):
+            YahooFinanceProvider().get_latest_quote("AAPL")
 
     @patch("market_data.providers.yfinance_provider.yf.Ticker")
     def test_empty_quote_history_is_an_error(self, ticker_factory):
@@ -155,7 +222,7 @@ class YahooQuoteTests(unittest.TestCase):
         })
         ticker.history.return_value = pd.DataFrame(
             {"Open": [198.0], "High": [201.0], "Low": [197.0], "Close": [200.25]},
-            index=pd.DatetimeIndex(["2026-10-26"]),
+            index=pd.DatetimeIndex(["2026-10-26 10:35:00"]),
         )
 
         quote = YahooFinanceProvider().get_latest_quote("AAPL")

@@ -1,6 +1,6 @@
 """Yahoo Finance provider for stock and ETF history and latest quotes."""
 
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Optional
 from zoneinfo import ZoneInfo
@@ -9,6 +9,10 @@ import yfinance as yf
 
 from market_data.errors import MarketDataError
 from market_data.models import MarketQuote, PriceBar
+
+# Interval used only for dashboard live-quote refreshes.
+# Historical daily prices continue to use interval='1d'.
+LIVE_QUOTE_INTERVAL = "1m"
 
 
 def _decimal(value) -> Optional[Decimal]:
@@ -137,15 +141,15 @@ class YahooFinanceProvider:
         symbol: str,
         currency: Optional[str] = None,
     ) -> MarketQuote:
-        """Return the most recent available quote and its market timestamp."""
+        """Return the latest available intraday bar as the current quote."""
         ticker_symbol = _valid_ticker(symbol)
 
         try:
             ticker = yf.Ticker(ticker_symbol)
             fast_info = ticker.fast_info
             history = ticker.history(
-                period="5d",
-                interval="1d",
+                period="1d",
+                interval=LIVE_QUOTE_INTERVAL,
                 auto_adjust=False,
                 actions=False,
                 raise_errors=True,
@@ -157,7 +161,7 @@ class YahooFinanceProvider:
 
         if history is None or history.empty:
             raise MarketDataError(
-                f"No recent price data returned for {ticker_symbol}"
+                f"No recent intraday price data returned for {ticker_symbol}"
             )
 
         latest_index = history.index[-1]
@@ -166,7 +170,7 @@ class YahooFinanceProvider:
         price = _decimal(latest_row.get("Close"))
         if price is None or price <= 0:
             raise MarketDataError(
-                f"Latest close is invalid for {ticker_symbol}"
+                f"Latest intraday close is invalid for {ticker_symbol}"
             )
 
         resolved_currency = (currency or "").strip().upper()
@@ -184,20 +188,21 @@ class YahooFinanceProvider:
 
         try:
             market_tz = _market_timezone(ticker)
-            if latest_index.tzinfo is not None:
-                quote_time = latest_index.to_pydatetime().astimezone(timezone.utc)
-            else:
-                market_date = latest_index.date()
-                quote_time = datetime.combine(
-                    market_date, time(0, 0), tzinfo=market_tz
-                ).astimezone(timezone.utc)
+            bar_time = latest_index.to_pydatetime()
+
+            # Yahoo normally supplies timezone-aware timestamps. If it
+            # supplies a naive timestamp, interpret it in the exchange timezone.
+            if bar_time.tzinfo is None:
+                bar_time = bar_time.replace(tzinfo=market_tz)
+
+            quote_time = bar_time.astimezone(timezone.utc)
         except Exception as exc:
             raise MarketDataError(
                 f"Could not determine quote timestamp for {ticker_symbol}"
             ) from exc
 
         # previous_close is optional metadata. A provider failure here must
-        # not discard an otherwise valid latest daily close.
+        # not discard an otherwise valid intraday quote.
         try:
             previous_close = _decimal(fast_info.get("previous_close"))
         except Exception:
@@ -207,6 +212,7 @@ class YahooFinanceProvider:
             price=price,
             quote_time=quote_time,
             currency=resolved_currency,
+            # These OHLC values describe the latest intraday bar.
             open=_decimal(latest_row.get("Open")),
             high=_decimal(latest_row.get("High")),
             low=_decimal(latest_row.get("Low")),

@@ -700,3 +700,58 @@ This is a local working-tree checkpoint.
 - No migration execution, service restart, commit or push was performed.
 
 - Final full Python unittest suite: **221 tests passed**.
+
+## 22 December 2026 — Current valuation provider eligibility and Yahoo intraday quotes
+
+### Phase A — Current valuation provider eligibility
+
+- Updated `current_valuation.py` so current valuation can use Yahoo Finance
+  quotes for `STOCK` and `ETF` instruments.
+- NSE quotes remain eligible only for securities listed on the NSE.
+- Quote currency must match the security currency, and future-dated quotes
+  are excluded.
+- The latest eligible quote is selected. Existing historical price and
+  mutual-fund NAV fallback behaviour remains in place.
+- Added regression coverage in `tests/test_current_valuation.py`.
+
+### Phase B — Yahoo Finance intraday quotes
+
+- Added `LIVE_QUOTE_INTERVAL = "1m"` in
+  `market_data/providers/yfinance_provider.py`.
+- `get_latest_quote()` now requests the current day's one-minute bars
+  (`period="1d"`, `interval="1m"`) and uses the latest available bar.
+- `get_history()` continues to request daily data (`interval="1d"`).
+  The historical-price workflow remains independent of dashboard refreshes.
+- Intraday timestamps are normalized to UTC. Naive timestamps are
+  interpreted using the exchange timezone.
+- The returned live quote includes OHLC values from the latest intraday bar.
+- Added tests for the daily interval, latest intraday bar selection,
+  timezone-aware and naive timestamps, and invalid closing prices.
+
+### Validation and deployment
+
+- Full Python unittest suite: **225 tests passed**.
+- `git diff --check` completed successfully.
+- Provider smoke tests for AAPL and MSFT returned valid one-minute quote
+  data, including OHLC values and UTC timestamps.
+- Yahoo Finance emitted a Pandas deprecation warning from its own utility
+  code during the smoke test; the provider calls succeeded.
+- The Phase A and Phase B changes were deployed following an approved
+  service restart. `GET /api/dashboard/current` returned a valid response
+  with status `COMPLETE`.
+- NSE live quotes updated successfully. Mutual funds continued to use
+  daily price history rather than the live-quote workflow.
+- A batch refresh outside US market hours successfully refreshed six NSE
+  securities. US securities were skipped because the US market was closed;
+  mutual funds were skipped because live refresh supports only stocks and
+  ETFs. No batch failures or no-data results were reported.
+
+### Remaining verification
+
+- Verify that Yahoo Finance one-minute quotes are persisted and reflected
+  by the dashboard for US securities during the next US market session,
+  with the dashboard open.
+- The provider smoke test confirms intraday data retrieval, but does not
+  by itself confirm the complete US batch-refresh persistence path.
+- No commit or push has been performed at this checkpoint.
+\n

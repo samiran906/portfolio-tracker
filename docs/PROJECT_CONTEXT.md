@@ -1,6 +1,6 @@
 # Portfolio Tracker — Project Context
 
-**Last updated:** 13 December 2026 (Asia/Kolkata)
+**Last updated:** 22 December 2026 (Asia/Kolkata)
 **Repository:** [samiran906/portfolio-tracker](https://github.com/samiran906/portfolio-tracker)  
 **Default branch:** \`main\`  
 **Last verified application/deployment checkpoint:** \`a4a4ccd\` — Add bank balance tracking and portfolio valuation improvements
@@ -551,3 +551,50 @@ for this increment.
 - The 219-test suite passed before these final two regression tests were
   added; the final full Python unittest suite passed: 221 tests.
 - No service restart, commit, push or migration execution has occurred.
+
+## Latest verified status — 22 December 2026
+
+### Current valuation and live quote implementation
+
+- Phase A allows Yahoo Finance quotes for stock and ETF current valuations,
+  while retaining NSE eligibility for NSE-listed securities.
+- Phase B uses Yahoo Finance one-minute intraday bars for live quote
+  refreshes. Daily historical price retrieval remains on the one-day
+  interval and is independent of dashboard usage.
+- Intraday timestamps are normalized to UTC, using the exchange timezone
+  when the provider returns a naive timestamp.
+- Mutual funds continue to use daily NAV history and are not included in
+  the live quote refresh workflow.
+
+### Tests and deployment
+
+- Full Python unittest suite passed: **225 tests**.
+- `git diff --check` passed.
+- Phase A and Phase B were deployed after an approved service restart.
+- The current dashboard API returned a valid `COMPLETE` response.
+- NSE batch quote refresh was verified successfully.
+- Yahoo Finance provider smoke tests for AAPL and MSFT returned valid
+  intraday data.
+
+### Outstanding verification
+
+- Verify persisted Yahoo Finance intraday quotes for US securities during
+  an active US market session, with the dashboard open.
+- The after-hours batch test correctly skipped US securities because the
+  US market was closed. It therefore did not verify the US batch persistence
+  path.
+- Historical dashboard behaviour and daily historical-price retrieval
+  remain outside the live quote refresh workflow.
+
+### Working-tree checkpoint
+
+The Phase A and Phase B implementation changes are not committed or pushed.
+The intended tracked implementation and test files at this checkpoint are:
+
+- `current_valuation.py`
+- `tests/test_current_valuation.py`
+- `market_data/providers/yfinance_provider.py`
+- `tests/test_yfinance_provider.py`
+
+Existing backup and other untracked files are intentionally left untouched.
+\n

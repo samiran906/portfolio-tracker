@@ -333,9 +333,11 @@ def build_current_valuation(fetch_all):
             SELECT price, quote_time, currency, provider
             FROM security_quotes
             WHERE security_id = s.id
-              AND provider = 'NSE'
-              AND s.exchange = 'NSE'
-              AND s.instrument_type <> 'MUTUAL_FUND'
+              AND s.instrument_type IN ('STOCK', 'ETF')
+              AND (
+                  provider = 'Yahoo Finance'
+                  OR (provider = 'NSE' AND s.exchange = 'NSE')
+              )
               AND currency = s.currency
               AND quote_time <= NOW()
             ORDER BY quote_time DESC

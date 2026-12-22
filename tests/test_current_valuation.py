@@ -1,10 +1,11 @@
 """Unit tests for current portfolio valuation helpers."""
 
 import unittest
-from datetime import date
+from datetime import date, datetime, timezone
 from decimal import Decimal
 
 from current_valuation import (
+    build_current_valuation,
     _build_fx_lookup,
     _convert_to_inr,
     _freshness,
@@ -438,6 +439,45 @@ class SecurityPriceSelectionTests(unittest.TestCase):
         self.assertEqual(result["price"], Decimal("100"))
         self.assertEqual(result["price_source"], "DAILY_CLOSE")
         self.assertTrue(result["quote_price_invalid"])
+
+
+class CurrentValuationQuoteQueryTests(unittest.TestCase):
+
+    def test_quote_query_accepts_yahoo_for_stocks_and_etfs(self):
+        captured_queries = []
+
+        def fake_fetch_all(sql, params=None):
+            captured_queries.append(sql)
+
+            if "AS valuation_date" in sql:
+                return [{
+                    "valuation_date": date(2026, 12, 22),
+                    "generated_at": datetime(
+                        2026, 12, 22, tzinfo=timezone.utc
+                    ),
+                }]
+
+            return []
+
+        build_current_valuation(fake_fetch_all)
+
+        quote_query = next(
+            sql for sql in captured_queries
+            if "FROM security_quotes" in sql
+        )
+
+        self.assertIn(
+            "s.instrument_type IN ('STOCK', 'ETF')",
+            quote_query,
+        )
+        self.assertIn(
+            "provider = 'Yahoo Finance'",
+            quote_query,
+        )
+        self.assertIn(
+            "provider = 'NSE' AND s.exchange = 'NSE'",
+            quote_query,
+        )
 
 
 if __name__ == "__main__":
