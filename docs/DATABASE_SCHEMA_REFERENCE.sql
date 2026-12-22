@@ -2,10 +2,10 @@
 -- PostgreSQL database dump
 --
 
-\restrict aNq55bIJ5LZFUSvthYYagnDJHtE2qpBxiqFJTSBlfJEhMpEykacoIJh69q6Wh2x
+\restrict FUlDD2PXeAmStfrBuVCte8TiscEDPnD3hX501YL1yoCgqZgiyNW5zYfVUAuOk1N
 
--- Dumped from database version 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1)
--- Dumped by pg_dump version 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1)
+-- Dumped from database version 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1)
+-- Dumped by pg_dump version 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1)
 
 SET statement_timeout = 0;
 SET lock_timeout = 0;
@@ -30,6 +30,108 @@ CREATE SCHEMA public;
 --
 
 COMMENT ON SCHEMA public IS 'standard public schema';
+
+
+--
+-- Name: calculate_xirr_from_cash_flows(date[], numeric[]); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.calculate_xirr_from_cash_flows(p_entry_dates date[], p_amounts numeric[]) RETURNS numeric
+    LANGUAGE plpgsql IMMUTABLE
+    AS $$
+DECLARE
+    v_rate numeric := 0.10;
+    v_new_rate numeric;
+    v_npv numeric;
+    v_derivative numeric;
+    v_days numeric;
+    v_min_date date;
+    v_has_positive boolean;
+    v_has_negative boolean;
+    v_iteration integer;
+    v_cash_flow record;
+BEGIN
+    IF p_entry_dates IS NULL OR p_amounts IS NULL THEN
+        RETURN NULL;
+    END IF;
+
+    IF cardinality(p_entry_dates) IS DISTINCT FROM cardinality(p_amounts) THEN
+        RAISE EXCEPTION 'XIRR date and amount arrays must have equal length';
+    END IF;
+
+    IF cardinality(p_entry_dates) = 0 THEN
+        RETURN NULL;
+    END IF;
+
+    SELECT
+        MIN(entry_date),
+        BOOL_OR(amount > 0),
+        BOOL_OR(amount < 0)
+    INTO v_min_date, v_has_positive, v_has_negative
+    FROM unnest(p_entry_dates, p_amounts) AS flows(entry_date, amount)
+    WHERE entry_date IS NOT NULL;
+
+    IF v_min_date IS NULL
+       OR NOT COALESCE(v_has_positive, FALSE)
+       OR NOT COALESCE(v_has_negative, FALSE) THEN
+        RETURN NULL;
+    END IF;
+
+    FOR v_iteration IN 1..100 LOOP
+        v_npv := 0;
+        v_derivative := 0;
+
+        FOR v_cash_flow IN
+            SELECT entry_date, amount
+            FROM unnest(p_entry_dates, p_amounts)
+                AS flows(entry_date, amount)
+            WHERE entry_date IS NOT NULL
+              AND amount IS NOT NULL
+        LOOP
+            v_days := (v_cash_flow.entry_date - v_min_date)::numeric;
+
+            v_npv := v_npv
+                + v_cash_flow.amount
+                  / POWER(1 + v_rate, v_days / 365.0);
+
+            IF v_days <> 0 THEN
+                v_derivative := v_derivative
+                    - (v_days / 365.0) * v_cash_flow.amount
+                      / POWER(1 + v_rate, (v_days / 365.0) + 1);
+            END IF;
+        END LOOP;
+
+        IF ABS(v_npv) < 0.000001 THEN
+            RETURN v_rate;
+        END IF;
+
+        IF ABS(v_derivative) < 0.0000000001 THEN
+            RAISE EXCEPTION 'XIRR derivative is too small';
+        END IF;
+
+        v_new_rate := v_rate - (v_npv / v_derivative);
+
+        IF v_new_rate <= -0.999999 THEN
+            v_new_rate := (v_rate - 0.999999) / 2;
+        END IF;
+
+        IF ABS(v_new_rate - v_rate) < 0.0000000001 THEN
+            RETURN v_new_rate;
+        END IF;
+
+        v_rate := v_new_rate;
+    END LOOP;
+
+    RAISE EXCEPTION 'XIRR did not converge after 100 iterations';
+END;
+$$;
+
+
+--
+-- Name: FUNCTION calculate_xirr_from_cash_flows(p_entry_dates date[], p_amounts numeric[]); Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON FUNCTION public.calculate_xirr_from_cash_flows(p_entry_dates date[], p_amounts numeric[]) IS 'Newton-Raphson XIRR solver for explicitly supplied cash flows; shared by live valuation and historical account/classification XIRR calculations.';
 
 
 --
@@ -493,87 +595,25 @@ $$;
 --
 
 CREATE FUNCTION public.get_account_xirr_as_of_date(p_account_id bigint, p_valuation_date date) RETURNS numeric
-    LANGUAGE plpgsql
+    LANGUAGE plpgsql STABLE
     AS $$
 DECLARE
-    v_rate NUMERIC := 0.10;
-    v_new_rate NUMERIC;
-    v_npv NUMERIC;
-    v_derivative NUMERIC;
-    v_base_date DATE;
-    v_iteration INTEGER;
-    v_has_positive BOOLEAN;
-    v_has_negative BOOLEAN;
+    v_entry_dates date[];
+    v_amounts numeric[];
 BEGIN
     SELECT
-        MIN(entry_date),
-        BOOL_OR(amount > 0),
-        BOOL_OR(amount < 0)
-    INTO
-        v_base_date,
-        v_has_positive,
-        v_has_negative
-    FROM get_account_xirr_cash_flows_as_of_date(
+        array_agg(cf.entry_date ORDER BY cf.entry_date),
+        array_agg(cf.amount ORDER BY cf.entry_date)
+    INTO v_entry_dates, v_amounts
+    FROM public.get_account_xirr_cash_flows_as_of_date(
         p_account_id,
         p_valuation_date
+    ) cf;
+
+    RETURN public.calculate_xirr_from_cash_flows(
+        v_entry_dates,
+        v_amounts
     );
-
-    IF v_base_date IS NULL
-       OR COALESCE(v_has_positive, FALSE) = FALSE
-       OR COALESCE(v_has_negative, FALSE) = FALSE
-    THEN
-        RETURN NULL;
-    END IF;
-
-    FOR v_iteration IN 1..100 LOOP
-        SELECT
-            SUM(
-                amount /
-                POWER(
-                    1 + v_rate,
-                    (entry_date - v_base_date) / 365.0
-                )
-            ),
-            SUM(
-                -(
-                    (entry_date - v_base_date) / 365.0
-                ) *
-                amount /
-                POWER(
-                    1 + v_rate,
-                    ((entry_date - v_base_date) / 365.0) + 1
-                )
-            )
-        INTO v_npv, v_derivative
-        FROM get_account_xirr_cash_flows_as_of_date(
-            p_account_id,
-            p_valuation_date
-        );
-
-        IF ABS(v_npv) < 0.000001 THEN
-            RETURN v_rate;
-        END IF;
-
-        IF ABS(v_derivative) < 0.0000000001 THEN
-            RAISE EXCEPTION
-                'Account XIRR calculation failed: derivative too close to zero';
-        END IF;
-
-        v_new_rate := v_rate - (v_npv / v_derivative);
-
-        IF v_new_rate <= -0.999999 THEN
-            v_new_rate := (v_rate - 0.999999) / 2;
-        END IF;
-
-        IF ABS(v_new_rate - v_rate) < 0.0000000001 THEN
-            RETURN v_new_rate;
-        END IF;
-
-        v_rate := v_new_rate;
-    END LOOP;
-
-    RAISE EXCEPTION
-        'Account XIRR calculation did not converge after 100 iterations';
 END;
 $$;
 
@@ -779,87 +819,25 @@ $$;
 --
 
 CREATE FUNCTION public.get_classification_xirr_as_of_date(p_classification_id bigint, p_valuation_date date) RETURNS numeric
-    LANGUAGE plpgsql
+    LANGUAGE plpgsql STABLE
     AS $$
 DECLARE
-    v_rate NUMERIC := 0.10;
-    v_new_rate NUMERIC;
-    v_npv NUMERIC;
-    v_derivative NUMERIC;
-    v_base_date DATE;
-    v_iteration INTEGER;
-    v_has_positive BOOLEAN;
-    v_has_negative BOOLEAN;
+    v_entry_dates date[];
+    v_amounts numeric[];
 BEGIN
     SELECT
-        MIN(entry_date),
-        BOOL_OR(amount > 0),
-        BOOL_OR(amount < 0)
-    INTO
-        v_base_date,
-        v_has_positive,
-        v_has_negative
-    FROM get_classification_xirr_cash_flows_as_of_date(
+        array_agg(cf.entry_date ORDER BY cf.entry_date),
+        array_agg(cf.amount ORDER BY cf.entry_date)
+    INTO v_entry_dates, v_amounts
+    FROM public.get_classification_xirr_cash_flows_as_of_date(
         p_classification_id,
         p_valuation_date
+    ) cf;
+
+    RETURN public.calculate_xirr_from_cash_flows(
+        v_entry_dates,
+        v_amounts
     );
-
-    IF v_base_date IS NULL
-       OR COALESCE(v_has_positive, FALSE) = FALSE
-       OR COALESCE(v_has_negative, FALSE) = FALSE
-    THEN
-        RETURN NULL;
-    END IF;
-
-    FOR v_iteration IN 1..100 LOOP
-        SELECT
-            SUM(
-                amount /
-                POWER(
-                    1 + v_rate,
-                    (entry_date - v_base_date) / 365.0
-                )
-            ),
-            SUM(
-                -(
-                    (entry_date - v_base_date) / 365.0
-                ) *
-                amount /
-                POWER(
-                    1 + v_rate,
-                    ((entry_date - v_base_date) / 365.0) + 1
-                )
-            )
-        INTO v_npv, v_derivative
-        FROM get_classification_xirr_cash_flows_as_of_date(
-            p_classification_id,
-            p_valuation_date
-        );
-
-        IF ABS(v_npv) < 0.000001 THEN
-            RETURN v_rate;
-        END IF;
-
-        IF ABS(v_derivative) < 0.0000000001 THEN
-            RAISE EXCEPTION
-                'Classification XIRR calculation failed: derivative too close to zero';
-        END IF;
-
-        v_new_rate := v_rate - (v_npv / v_derivative);
-
-        IF v_new_rate <= -0.999999 THEN
-            v_new_rate := (v_rate - 0.999999) / 2;
-        END IF;
-
-        IF ABS(v_new_rate - v_rate) < 0.0000000001 THEN
-            RETURN v_new_rate;
-        END IF;
-
-        v_rate := v_new_rate;
-    END LOOP;
-
-    RAISE EXCEPTION
-        'Classification XIRR calculation did not converge after 100 iterations';
 END;
 $$;
 
@@ -2493,6 +2471,16 @@ COMMENT ON COLUMN public.fx_rates.close_rate IS 'Daily closing rate: quote curre
 
 
 --
+-- Name: market_data_refresh_state; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.market_data_refresh_state (
+    refresh_key text NOT NULL,
+    last_completed_at timestamp with time zone
+);
+
+
+--
 -- Name: portfolio_return_summary; Type: VIEW; Schema: public; Owner: -
 --
 
@@ -3028,6 +3016,14 @@ ALTER TABLE ONLY public.classifications
 
 
 --
+-- Name: market_data_refresh_state market_data_refresh_state_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.market_data_refresh_state
+    ADD CONSTRAINT market_data_refresh_state_pkey PRIMARY KEY (refresh_key);
+
+
+--
 -- Name: fx_rates pk_fx_rates; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -3370,4 +3366,4 @@ ALTER TABLE ONLY public.xirr_ledger_sources
 -- PostgreSQL database dump complete
 --
 
-\unrestrict aNq55bIJ5LZFUSvthYYagnDJHtE2qpBxiqFJTSBlfJEhMpEykacoIJh69q6Wh2x
+\unrestrict FUlDD2PXeAmStfrBuVCte8TiscEDPnD3hX501YL1yoCgqZgiyNW5zYfVUAuOk1N
