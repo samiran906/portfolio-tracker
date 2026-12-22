@@ -126,6 +126,11 @@ function applyCurrentValuation(data) {
             updated.current_value = Number(current.inr_value);
         }
 
+        if (hasNumericValue(current.security_xirr_percent)) {
+            updated.security_xirr_percent =
+                Number(current.security_xirr_percent);
+        }
+
         // Recalculate holding P&L only when cost basis can be converted
         // reliably to INR using the FX rate supplied by the current API.
         if (
@@ -202,6 +207,41 @@ function applyCurrentValuation(data) {
 
         if (hasNumericValue(data.net_worth_inr)) {
             setMetric("net-worth", data.net_worth_inr);
+        }
+
+        if (hasNumericValue(data.portfolio_xirr_percent)) {
+            setMetric(
+                "portfolio-xirr",
+                data.portfolio_xirr_percent,
+                "percent"
+            );
+        }
+
+        if (hasNumericValue(data.net_worth_daily_change)) {
+            setSignedMetric(
+                "net-worth-daily-change",
+                data.net_worth_daily_change
+            );
+        }
+
+        if (hasNumericValue(data.net_worth_daily_change_percent)) {
+            setMetric(
+                "net-worth-daily-percent",
+                data.net_worth_daily_change_percent,
+                "percent"
+            );
+            setValueClass(
+                document.getElementById("net-worth-daily-percent"),
+                data.net_worth_daily_change_percent
+            );
+        }
+
+        if (hasNumericValue(data.retirement_daily_change)) {
+            setSignedMetric(
+                "retirement-daily-change",
+                data.retirement_daily_change,
+                true
+            );
         }
     }
 
@@ -311,6 +351,20 @@ function applyCurrentValuation(data) {
                     : account.total_account_value
             };
 
+            if (hasNumericValue(current.account_xirr_percent)) {
+                updated.account_xirr_percent =
+                    Number(current.account_xirr_percent);
+            }
+
+            if (hasNumericValue(current.daily_change)) {
+                updated.daily_change = Number(current.daily_change);
+            }
+
+            if (hasNumericValue(current.daily_change_percent)) {
+                updated.daily_change_percent =
+                    Number(current.daily_change_percent);
+            }
+
             // Update account P&L only when every current holding has
             // a usable current value and convertible cost basis.
             if (
@@ -331,10 +385,21 @@ function applyCurrentValuation(data) {
         // Balance-only accounts use the current retirement snapshot.
         const retirement = retirementByAccount.get(key);
         if (retirement && hasNumericValue(retirement.inr_value)) {
-            return {
+            const updated = {
                 ...account,
                 total_account_value: Number(retirement.inr_value)
             };
+
+            if (hasNumericValue(retirement.daily_change)) {
+                updated.daily_change = Number(retirement.daily_change);
+            }
+
+            if (hasNumericValue(retirement.daily_change_percent)) {
+                updated.daily_change_percent =
+                    Number(retirement.daily_change_percent);
+            }
+
+            return updated;
         }
 
         return account;

@@ -3,6 +3,9 @@
 from datetime import date
 from decimal import Decimal
 
+from live_performance import calculate_live_xirr
+from live_daily_metrics import build_live_daily_metrics
+
 
 ZERO = Decimal("0")
 STALE_AFTER_DAYS = 3
@@ -624,7 +627,9 @@ def build_current_valuation(fetch_all):
             "account_id": account_id,
             "account_name": account["account_name"],
             "account_type": account["account_type"],
+            "account_role": account["account_role"],
             "funding_model": account["funding_model"],
+            "base_currency": account["base_currency"],
             "currency": account_currency,
             "cash_balance": amount,
             "cash_value_inr": cash_inr,
@@ -685,12 +690,79 @@ def build_current_valuation(fetch_all):
         else "INCOMPLETE"
     )
 
+    # Calculate current XIRR from the existing cash-flow ledgers.
+    # Do not calculate portfolio XIRR from a partial terminal valuation.
+    live_xirr = calculate_live_xirr(
+        fetch_all,
+        valuation_date,
+        portfolio_inr if not missing else None,
+        account_results,
+        security_results,
+    )
+
+    for account in account_results:
+        account["account_xirr_percent"] = (
+            live_xirr["account_xirr_percent"].get(account["account_id"])
+        )
+
+    for security in security_results:
+        security["security_xirr_percent"] = (
+            live_xirr["security_xirr_percent"].get(
+                security["account_security_id"]
+            )
+        )
+
+    # Include balance-only account metadata for daily-change calculations.
+    daily_accounts = account_results + [
+        account for account in accounts
+        if account["account_role"] == "BALANCE_ONLY"
+    ]
+
+    live_daily = build_live_daily_metrics(
+        fetch_all,
+        valuation_date,
+        portfolio_inr if not missing else None,
+        daily_accounts,
+        security_results,
+        retirement_results,
+        portfolio_complete=not missing,
+    )
+
+    for account in account_results:
+        metrics = live_daily["account_daily_metrics"].get(
+            account["account_id"]
+        )
+        if metrics is not None:
+            account["daily_change"] = metrics["daily_change"]
+            account["daily_change_percent"] = metrics["daily_change_percent"]
+
+    for retirement_account in retirement_results:
+        metrics = live_daily["account_daily_metrics"].get(
+            retirement_account["account_id"]
+        )
+        if metrics is not None:
+            retirement_account["daily_change"] = metrics["daily_change"]
+            retirement_account["daily_change_percent"] = (
+                metrics["daily_change_percent"]
+            )
+
     return {
         "valuation_date": valuation_date,
         "generated_at": clock["generated_at"],
         "currency": "INR",
         "status": status,
         "portfolio_value_inr": portfolio_inr,
+        "portfolio_xirr_percent": live_xirr["portfolio_xirr_percent"],
+        "previous_valuation_date": live_daily["previous_valuation_date"],
+        "portfolio_daily_change": live_daily["portfolio_daily_change"],
+        "portfolio_daily_change_percent": (
+            live_daily["portfolio_daily_change_percent"]
+        ),
+        "retirement_daily_change": live_daily["retirement_daily_change"],
+        "net_worth_daily_change": live_daily["net_worth_daily_change"],
+        "net_worth_daily_change_percent": (
+            live_daily["net_worth_daily_change_percent"]
+        ),
         "retirement_value_inr": retirement_inr,
         "net_worth_inr": net_worth_inr,
         "accounts": account_results,
