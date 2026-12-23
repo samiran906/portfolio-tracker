@@ -46,13 +46,22 @@ def parse_args():
         "--security-id",
         type=int,
         default=None,
-        help="Limit the plan to one security (used for immediate initial loads).",
+        help="Limit planning or execution to one security.",
     )
 
     parser.add_argument(
         "--include-fx",
         action="store_true",
         help="Refresh USD/INR rates after the security batch.",
+    )
+
+    parser.add_argument(
+        "--force-ten-year-history",
+        action="store_true",
+        help=(
+            "Force a ten-year history backfill for the selected eligible security, "
+            "even when price history exists. Requires --security-id."
+        ),
     )
 
     args = parser.parse_args()
@@ -63,11 +72,20 @@ def parse_args():
     if args.security_id is not None and args.security_id <= 0:
         parser.error("--security-id must be a positive integer")
 
+    if args.force_ten_year_history and args.security_id is None:
+        parser.error("--force-ten-year-history requires --security-id")
+
     return args
 
 
-def select_security_plan(plan, security_id):
-    """Select one security and suppress an unnecessary repeat initial load."""
+def select_security_plan(
+    plan,
+    security_id,
+    force_ten_year_history=False,
+    end_date=None,
+    initial_history_years=10,
+):
+    """Select one security, optionally forcing its ten-year history window."""
     planned = [
         item for item in plan.planned
         if item.security_id == security_id
@@ -77,7 +95,30 @@ def select_security_plan(plan, security_id):
         if item["security_id"] == security_id
     ]
 
-    if planned and planned[0].reason == "incremental_refresh":
+    if planned and force_ten_year_history:
+        item = planned[0]
+        end_date = end_date or item.end_date
+        try:
+            start_date = end_date.replace(
+                year=end_date.year - initial_history_years
+            )
+        except ValueError:
+            start_date = end_date.replace(
+                year=end_date.year - initial_history_years,
+                day=28,
+            )
+
+        planned = [
+            type(item)(
+                security_id=item.security_id,
+                security=item.security,
+                start_date=start_date,
+                end_date=end_date,
+                reason="ten_year_backfill",
+            )
+        ]
+        skipped = []
+    elif planned and planned[0].reason == "incremental_refresh":
         planned = []
         skipped.append({
             "security_id": security_id,
@@ -249,7 +290,12 @@ def main():
     storage, service, planner = create_dependencies()
     plan = planner.create_plan(end_date=args.end_date)
     if args.security_id is not None:
-        plan = select_security_plan(plan, args.security_id)
+        plan = select_security_plan(
+            plan,
+            args.security_id,
+            force_ten_year_history=args.force_ten_year_history,
+            end_date=args.end_date,
+        )
 
     print_plan(plan, service)
 

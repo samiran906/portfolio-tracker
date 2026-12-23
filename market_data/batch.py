@@ -25,7 +25,7 @@ class BatchPlan:
 
 
 class MarketDataBatchPlanner:
-    """Calculate initial and incremental history refresh windows."""
+    """Plan ten-year initial history loads and five-day incremental overlaps."""
 
     def __init__(
         self,
@@ -101,15 +101,11 @@ class MarketDataBatchPlanner:
             latest_date = latest_dates.get(security_id)
 
             if latest_date is None:
-                if first_transaction_date is not None:
-                    start_date = first_transaction_date
-                    reason = "initial_load_from_first_transaction"
-                else:
-                    start_date = self._years_ago(
-                        end_date,
-                        self.initial_history_years,
-                    )
-                    reason = "initial_load_default_period"
+                start_date = self._years_ago(
+                    end_date,
+                    self.initial_history_years,
+                )
+                reason = "initial_load_default_period"
             else:
                 start_date = latest_date - timedelta(
                     days=self.overlap_days

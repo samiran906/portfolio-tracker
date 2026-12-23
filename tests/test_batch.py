@@ -46,7 +46,7 @@ class MarketDataBatchPlannerTests(unittest.TestCase):
         self.assertEqual(item.end_date, date(2026, 11, 10))
         self.assertEqual(item.reason, "initial_load_default_period")
 
-    def test_new_security_uses_earliest_transaction_date(self):
+    def test_new_security_with_transactions_still_gets_ten_years(self):
         self.storage.get_active_market_data_securities.return_value = [
             self.security(
                 1,
@@ -57,14 +57,8 @@ class MarketDataBatchPlannerTests(unittest.TestCase):
 
         plan = self.planner.create_plan(date(2026, 11, 10))
 
-        self.assertEqual(
-            plan.planned[0].start_date,
-            date(2022, 5, 12),
-        )
-        self.assertEqual(
-            plan.planned[0].reason,
-            "initial_load_from_first_transaction",
-        )
+        self.assertEqual(plan.planned[0].start_date, date(2016, 11, 10))
+        self.assertEqual(plan.planned[0].reason, "initial_load_default_period")
 
     def test_existing_security_uses_five_day_overlap(self):
         self.storage.get_active_market_data_securities.return_value = [

@@ -61,6 +61,25 @@ class SelectSecurityPlanTests(unittest.TestCase):
         self.assertEqual(selected.skipped[0]["security_id"], 10)
         self.assertIn("already exists", selected.skipped[0]["reason"])
 
+    def test_force_ten_year_history_overrides_existing_history(self):
+        plan = BatchPlan(
+            planned=[self.item(10, "incremental_refresh")],
+            skipped=[],
+        )
+
+        selected = select_security_plan(
+            plan,
+            10,
+            force_ten_year_history=True,
+            end_date=date(2026, 12, 23),
+        )
+
+        self.assertEqual(len(selected.planned), 1)
+        self.assertEqual(selected.planned[0].start_date, date(2016, 12, 23))
+        self.assertEqual(selected.planned[0].end_date, date(2026, 12, 23))
+        self.assertEqual(selected.planned[0].reason, "ten_year_backfill")
+        self.assertEqual(selected.skipped, [])
+
     def test_reports_security_not_in_market_data_plan(self):
         plan = BatchPlan(planned=[], skipped=[])
 
