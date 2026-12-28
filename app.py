@@ -148,12 +148,19 @@ def _launch_initial_market_data_refresh(app, security_id):
 def create_app():
     app = Flask(__name__)
 
+    from demerger_api import create_security_demerger_blueprint
+
     app.register_blueprint(
         create_market_data_blueprint(
             lambda: connect(
                 _database_url(),
                 row_factory=dict_row
             )
+        )
+    )
+    app.register_blueprint(
+        create_security_demerger_blueprint(
+            lambda: connect(_database_url(), row_factory=dict_row)
         )
     )
 
@@ -2801,6 +2808,7 @@ def create_app():
                         SELECT
                             st.id,
                             st.account_security_id,
+                            st.demerger_action_id,
                             ase.is_active AS relationship_is_active,
                             a.is_active AS account_is_active,
                             a.account_role,
@@ -2819,6 +2827,11 @@ def create_app():
 
                     if existing is None:
                         return jsonify({"error": "transaction not found"}), 404
+
+                    if existing["demerger_action_id"] is not None:
+                        return jsonify({
+                            "error": "demerger legs must be edited through the grouped demerger action"
+                        }), 409
 
                     if (
                         not existing["account_is_active"]
@@ -2904,6 +2917,7 @@ def create_app():
                         SELECT
                             st.id,
                             st.account_security_id,
+                            st.demerger_action_id,
                             a.is_active AS account_is_active,
                             a.account_role
                         FROM security_transactions st
@@ -2919,6 +2933,11 @@ def create_app():
 
                     if existing is None:
                         return jsonify({"error": "transaction not found"}), 404
+
+                    if existing["demerger_action_id"] is not None:
+                        return jsonify({
+                            "error": "demerger legs must be deleted through the grouped demerger action"
+                        }), 409
 
                     if (
                         not existing["account_is_active"]

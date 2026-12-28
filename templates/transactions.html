@@ -360,8 +360,53 @@
                     <option value="SELL">Sell</option>
                     <option value="BONUS">Bonus</option>
                     <option value="SPLIT">Split</option>
+                    <option value="DEMERGER">Demerger</option>
                 </select>
             </label>
+        </div>
+
+        <div id="entry-demerger-fields" class="transaction-entry-grid" hidden>
+            <label>
+                Parent security
+                <select id="entry-demerger-parent" required disabled>
+                    <option value="">Choose parent security</option>
+                </select>
+            </label>
+            <label>
+                Resulting security
+                <select id="entry-demerger-resulting" required disabled>
+                    <option value="">Choose resulting security</option>
+                </select>
+            </label>
+            <label>
+                Parent shares in announced ratio
+                <input id="entry-demerger-parent-shares" type="number"
+                       min="0.000001" step="0.000001" required disabled>
+            </label>
+            <label>
+                Resulting shares in announced ratio
+                <input id="entry-demerger-resulting-shares" type="number"
+                       min="0.000001" step="0.000001" required disabled>
+            </label>
+            <label>
+                Official cost allocation (%)
+                <input id="entry-demerger-allocation" type="number"
+                       min="0.0001" max="100" step="0.0001" required disabled>
+                <small>Enter the percentage officially disclosed by the companies.</small>
+            </label>
+            <label>
+                Actual resulting quantity (optional)
+                <input id="entry-demerger-quantity-override" type="number"
+                       min="0.000001" step="0.000001" disabled>
+                <small>
+                    Leave blank to use the announced ratio. Enter the actual credited quantity
+                    when fractional entitlement is excluded.
+                </small>
+            </label>
+            <p class="form-hint">
+                Both securities must already be linked to this account and use the same active leaf classification.
+                The server validates the relationship and allocation before saving.
+            </p>
         </div>
 
         <div id="entry-trade-fields" class="transaction-entry-grid">
@@ -460,6 +505,7 @@
                 <option value="SELL">Sell</option>
                 <option value="BONUS">Bonus</option>
                 <option value="SPLIT">Split</option>
+                <option value="DEMERGER">Demerger</option>
             </select>
         </label>
 
@@ -484,8 +530,8 @@
                     <th>Security</th>
                     <th>Type</th>
                     <th class="numeric-cell">Quantity / Ratio</th>
-                    <th class="numeric-cell">Price</th>
-                    <th class="numeric-cell">Settlement</th>
+                    <th class="numeric-cell">Price / Allocation</th>
+                    <th class="numeric-cell">Settlement / Allocated cost</th>
                     <th class="numeric-cell">Holding after transaction</th>
                     <th class="numeric-cell">Average cost</th>
                     <th>Actions</th>

@@ -98,7 +98,11 @@ The association list is a current project snapshot, not a permanent limitation o
 ### Accounts and transactions
 
 - Accounts can be managed with account type, role, base currency, active state and funding model.
-- Security transactions include BUY, SELL, BONUS and SPLIT.
+- Security transactions include BUY, SELL, BONUS, SPLIT, DEMERGER_OUT
+  and DEMERGER_IN. Linked demergers are managed as one grouped action.
+- Demerger actions preserve the announced share ratio and official
+  cost-allocation percentage, with an optional actual resulting-quantity
+  override for fractional-entitlement handling.
 - Quantities allow fractional units.
 - Cash transactions include DEPOSIT, WITHDRAWAL and DIVIDEND.
 - Account transfers are recorded separately from deposits and withdrawals.
@@ -680,3 +684,55 @@ immediately after rendering historical dashboard data.
 The implementation and documentation changes are local and have not yet
 been committed or pushed. Review the working tree before the next Git
 checkpoint.
+
+
+## Latest project checkpoint — 28 December 2026
+
+### Linked security demergers
+
+The generalized linked demerger feature is implemented and production
+validated. The master event is stored in `security_demerger_actions`;
+two linked transaction legs are associated through
+`security_transactions.demerger_action_id`.
+
+- API: atomic create/update/delete action routes and grouped transaction
+  event retrieval.
+- Frontend: integrated into the existing Security Transactions form and
+  grouped transaction history.
+- Optional actual resulting quantity is separate from the official
+  entitlement ratio and defaults to ratio-derived quantity when blank.
+- Parent quantity is preserved and cost basis is transferred according
+  to the official allocation percentage.
+- Security-only generated XIRR flows are equal and opposite; they do not
+  enter account, classification or total-portfolio XIRR.
+
+### Production actions verified
+
+- HUL to KWIL: 1:1 entitlement, 1.91% cost allocation, 20 shares and
+  INR 909.06 transferred cost basis.
+- ITC to ITC Hotels: 10:1 entitlement, 13.51% allocation, 12 actual
+  shares recorded using the override and INR 4,053.29 transferred cost.
+- ITC's fractional 0.5-share entitlement was excluded; no fractional
+  cash settlement was recorded.
+- Both actions' linked legs, resulting holdings and cost bases were
+  inspected in production.
+
+### Tests and deployment
+
+- Full Python unittest suite: **255 tests passed**.
+- Python compilation, JavaScript syntax and `git diff --check` passed.
+- Both demerger migrations are applied and their relevant production
+  schema objects were verified.
+- `portfolio_flask.service` restarted successfully.
+- Grouped transaction-events API returned HTTP 200.
+- Account and total-portfolio XIRR cash-flow queries returned zero
+  demerger-referenced rows; security XIRR contained the two generated
+  demerger flows.
+
+### Current local Git state
+
+The demerger feature and documentation are being prepared for local
+review and commit. Stage explicit reviewed paths only. Do not inspect,
+modify, execute, stage, commit or delete the protected
+`reset_portfolio_data.sh` or `reset_portfolio_data.sh.bak` files.
+No GitHub push is included unless explicitly authorised.

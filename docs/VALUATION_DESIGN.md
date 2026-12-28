@@ -274,6 +274,38 @@ Bank account deposits and withdrawals remain ledger cash flows. A bank balance s
 
 Security-level XIRR is based on the security's BUY/SELL settlement flows and terminal security value. Dividend income is not included in security XIRR under the user's selected design. Dividends are accounted for at cash/account and total-portfolio levels according to the cash ledger.
 
+### Linked demerger treatment
+
+A demerger transfers cost basis between securities without introducing
+external investor cash. The grouped demerger action creates two
+security-only synthetic investment flows dated on the action's ledger date:
+
+- Parent security: positive flow equal to the cost basis allocated away.
+- Resulting security: matching negative flow equal to the cost basis
+  received.
+
+The opposite signs reflect the security-level perspective: the parent
+position releases cost basis while the resulting position inherits it.
+These generated flows are used only in security-level XIRR. They must not
+be included in account, classification or total-portfolio XIRR, where
+including them would incorrectly create external contributions or
+withdrawals.
+
+The official entitlement ratio is stored separately from the optional
+actual resulting quantity. When the override is NULL, the resulting
+quantity is derived from the announced ratio. When supplied, it represents
+the actual credited quantity (for example, whole shares after excluding a
+fractional entitlement); the cost allocation still uses the official
+company-disclosed percentage.
+
+Production verification on 28 December 2026 confirmed two generated
+security-level flows for the ITC demerger: +INR 4,053.29 for ITC and
+-INR 4,053.29 for ITC Hotels. The account-level and total-portfolio
+cash-flow functions returned zero rows with demerger references. This
+checks the cash-flow boundary; it does not assert that the numerical
+account or portfolio XIRR values were recalculated and compared before
+and after the action.
+
 ### Solver and validation
 
 The XIRR solver requires appropriate positive and negative dated flows and uses a numerical root-finding approach. Do not infer a valid XIRR merely from a displayed number; check the cash-flow list and terminal valuation. Classification-level XIRR should be tested separately when its cash-flow aggregation changes.

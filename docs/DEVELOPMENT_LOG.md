@@ -864,3 +864,83 @@ or deleted.
 
 The dashboard change and this documentation update are local working-tree
 changes. They have not been committed or pushed at this checkpoint.
+
+
+## 28 December 2026 — Linked security demerger implementation
+
+### Backend and database
+
+- Added `demerger_api.py` and registered the demerger API blueprint.
+- Added grouped transaction-event retrieval:
+  `GET /api/manage/security-transaction-events`.
+- Added atomic create, update and delete endpoints for
+  `/api/manage/security-demerger-actions`.
+- Added `security_demerger_actions` and the
+  `security_transactions.demerger_action_id` relationship.
+- Added DEMERGER_OUT and DEMERGER_IN transaction types and updated
+  holding calculations and security-level XIRR flow construction.
+- Generic transaction update/delete rejects linked demerger legs so that
+  the action API controls both legs together.
+- Added optional `resulting_quantity_override NUMERIC(20,6)`. A blank
+  value preserves ratio-derived quantity; a supplied value records the
+  actual credited quantity and cannot exceed the ratio-derived entitlement.
+
+### Frontend
+
+- Added Demerger to the existing Security Transactions workflow.
+- Added parent/resulting security selectors, announced share ratio,
+  official cost allocation and optional actual resulting quantity.
+- Transaction history displays one grouped demerger event.
+- Editing restores the stored override; cancel/reset clears it.
+- The optional quantity field is enabled for Demerger transactions.
+- Existing HUL/KWIL event editing was checked with the override blank.
+
+### Accounting decisions
+
+- Official cost-allocation percentages are used; the application does not
+  estimate or infer them.
+- Parent quantity remains unchanged; allocated cost basis is transferred
+  to the resulting security.
+- Security XIRR receives equal-and-opposite generated flows for the
+  parent and resulting securities.
+- These synthetic flows are excluded from account, classification and
+  total-portfolio XIRR.
+- The official entitlement ratio remains distinct from actual credited
+  quantity so fractional entitlements can be excluded without falsifying
+  the announced ratio.
+
+### Production corporate actions
+
+HUL to KWIL:
+- Ledger/allotment date 12 December 2025; effective date 1 December 2025;
+  record date 5 December 2025.
+- Official ratio 1:1; allocation 1.91%; 20 KWIL shares.
+- Transferred cost basis INR 909.06.
+
+ITC to ITC Hotels:
+- Ledger/record date 6 January 2025; effective date 1 January 2025.
+- Official ratio 10:1; allocation 13.51%; actual credited quantity
+  override 12 shares.
+- The 0.5 fractional entitlement was excluded; no cash-in-lieu amount
+  was recorded.
+- Transferred cost basis INR 4,053.29.
+
+Both actions and their linked legs were inspected in production.
+The ITC/ITC Hotels current holdings were verified at 162/12 shares with
+cost bases INR 38,743.85 and INR 4,053.29 respectively.
+
+### Validation and deployment
+
+- Focused and full Python unittest suite: **255 tests passed**.
+- `python -m py_compile` passed for the changed Python modules and tests.
+- `node --check static/js/transactions.js` passed.
+- `git diff --check` passed.
+- The production quantity-override migration completed and its column and
+  CHECK constraint were verified.
+- `portfolio_flask.service` restarted successfully.
+- The grouped transaction-events API returned HTTP 200.
+- Security XIRR showed two generated demerger flows; account and total
+  portfolio XIRR cash-flow checks showed zero demerger-referenced rows.
+
+The feature and documentation changes are being prepared for local
+review and commit. No GitHub push is included in this checkpoint.

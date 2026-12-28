@@ -4,7 +4,9 @@
     const API = {
         accounts: "/api/manage/accounts",
         securities: "/api/manage/securities",
-        transactions: "/api/manage/security-transactions"
+        transactions: "/api/manage/security-transactions",
+        events: "/api/manage/security-transaction-events",
+        demergerActions: "/api/manage/security-demerger-actions"
     };
 
     const PAGE_SIZE = 25;
@@ -32,6 +34,16 @@
         entrySecurityOptions: document.getElementById("entry-security-options"),
         entryDate: document.getElementById("entry-date"),
         entryType: document.getElementById("entry-type"),
+        singleSecurityField: document.querySelector("#entry-security-picker").closest("label"),
+        demergerFields: document.getElementById("entry-demerger-fields"),
+        demergerParent: document.getElementById("entry-demerger-parent"),
+        demergerResulting: document.getElementById("entry-demerger-resulting"),
+        demergerParentShares: document.getElementById("entry-demerger-parent-shares"),
+        demergerResultingShares: document.getElementById("entry-demerger-resulting-shares"),
+        demergerAllocation: document.getElementById("entry-demerger-allocation"),
+        demergerQuantityOverride: document.getElementById(
+            "entry-demerger-quantity-override"
+        ),
         tradeFields: document.getElementById("entry-trade-fields"),
         corporateFields: document.getElementById("entry-corporate-fields"),
         entryQuantity: document.getElementById("entry-quantity"),
@@ -54,6 +66,7 @@
         entryRelationships: [],
         currentTransactions: new Map(),
         editingTransactionId: null,
+        editingDemergerActionId: null,
         loading: false
     };
 
@@ -212,48 +225,80 @@
         return params;
     }
 
+    function eventKey(row) {
+        const type = String(row.event_type || row.transaction_type || "").toUpperCase();
+        return type === "DEMERGER"
+            ? `DEMERGER:${Number(row.demerger_action_id)}`
+            : `${type}:${Number(row.transaction_id)}`;
+    }
+
     function renderTransaction(row) {
-        const type = String(row.transaction_type || "").toUpperCase();
+        const type = String(row.event_type || row.transaction_type || "").toUpperCase();
+        const isDemerger = type === "DEMERGER";
         const isCorporateAction = type === "BONUS" || type === "SPLIT";
+        const key = eventKey(row);
 
-        let quantityOrRatio = formatNumber(row.quantity, 6);
+        let securityHtml;
+        let quantityOrRatio;
+        let price;
+        let settlement;
+        let holdingAfter;
+        let averageCost;
 
-        if (isCorporateAction) {
-            const from = row.corporate_action_from;
-            const to = row.corporate_action_to;
-
-            quantityOrRatio = from != null && to != null
-                ? `${formatNumber(from, 6)} : ${formatNumber(to, 6)}`
-                : "Ratio not recorded";
+        if (isDemerger) {
+            securityHtml = `
+                <span>Parent: ${escapeHtml(row.parent_security_name)}</span>
+                <small class="transaction-symbol">${escapeHtml(row.parent_symbol || "")}</small>
+                <span>Result: ${escapeHtml(row.resulting_security_name)}</span>
+                <small class="transaction-symbol">${escapeHtml(row.resulting_symbol || "")}</small>
+            `;
+            quantityOrRatio =
+                `${formatNumber(row.parent_shares, 6)} : ${formatNumber(row.resulting_shares, 6)}`;
+            price = `${formatNumber(row.cost_allocation_percent, 4)}%`;
+            settlement = formatMoney(row.allocated_cost_basis, row.currency);
+            holdingAfter = `
+                <small>Parent: ${escapeHtml(formatNumber(row.parent_quantity_held, 6))}</small>
+                <small>Result: ${escapeHtml(formatNumber(row.resulting_quantity_held, 6))}</small>
+            `;
+            averageCost = `
+                <small>Parent: ${escapeHtml(formatMoney(row.parent_average_cost, row.currency))}</small>
+                <small>Result: ${escapeHtml(formatMoney(row.resulting_average_cost, row.currency))}</small>
+            `;
+        } else {
+            quantityOrRatio = formatNumber(row.quantity, 6);
+            if (isCorporateAction) {
+                const from = row.corporate_action_from;
+                const to = row.corporate_action_to;
+                quantityOrRatio = from != null && to != null
+                    ? `${formatNumber(from, 6)} : ${formatNumber(to, 6)}`
+                    : "Ratio not recorded";
+            }
+            price = isCorporateAction ? "—" : formatMoney(row.price, row.currency);
+            settlement = isCorporateAction ? "—" : formatMoney(row.settlement_amount, row.currency);
+            securityHtml = `
+                <span>${escapeHtml(row.security_name)}</span>
+                <small class="transaction-symbol">${escapeHtml(row.symbol)}</small>
+            `;
+            holdingAfter = escapeHtml(formatNumber(row.quantity_held, 6));
+            averageCost = escapeHtml(formatMoney(row.average_cost, row.currency));
         }
-
-        const price = isCorporateAction
-            ? "—"
-            : formatMoney(row.price, row.currency);
-
-        const settlement = isCorporateAction
-            ? "—"
-            : formatMoney(row.settlement_amount, row.currency);
 
         return `
             <tr>
                 <td>${escapeHtml(formatDate(row.transaction_date))}</td>
                 <td>${escapeHtml(row.account_name)}</td>
-                <td>
-                    <span>${escapeHtml(row.security_name)}</span>
-                    <small class="transaction-symbol">${escapeHtml(row.symbol)}</small>
-                </td>
+                <td>${securityHtml}</td>
                 <td><span class="transaction-type">${escapeHtml(type)}</span></td>
                 <td class="numeric-cell">${escapeHtml(quantityOrRatio)}</td>
                 <td class="numeric-cell">${escapeHtml(price)}</td>
                 <td class="numeric-cell">${escapeHtml(settlement)}</td>
-                <td class="numeric-cell">${escapeHtml(formatNumber(row.quantity_held, 6))}</td>
-                <td class="numeric-cell">${escapeHtml(formatMoney(row.average_cost, row.currency))}</td>
+                <td class="numeric-cell">${holdingAfter}</td>
+                <td class="numeric-cell">${averageCost}</td>
                 <td class="transaction-row-actions">
                     <button type="button" class="secondary-button"
-                            data-action="edit" data-transaction-id="${Number(row.transaction_id)}">Edit</button>
+                            data-action="edit" data-event-key="${escapeHtml(key)}">Edit</button>
                     <button type="button" class="secondary-button"
-                            data-action="delete" data-transaction-id="${Number(row.transaction_id)}">Delete</button>
+                            data-action="delete" data-event-key="${escapeHtml(key)}">Delete</button>
                 </td>
             </tr>
         `;
@@ -261,16 +306,14 @@
 
     function renderRows(rows) {
         state.currentTransactions = new Map(
-            rows.map(row => [Number(row.transaction_id), row])
+            rows.map(row => [eventKey(row), row])
         );
-
         if (!rows.length) {
             elements.body.innerHTML = `
                 <tr><td colspan="10">No transactions match the selected filters.</td></tr>
             `;
             return;
         }
-
         elements.body.innerHTML = rows.map(renderTransaction).join("");
     }
 
@@ -300,7 +343,7 @@
 
         try {
             const params = getFilters();
-            const data = await fetchJson(`${API.transactions}?${params.toString()}`);
+            const data = await fetchJson(`${API.events}?${params.toString()}`);
 
             renderRows(data.items || []);
             updatePagination(data);
@@ -401,6 +444,40 @@
             });
 
         renderEntrySecurityOptions();
+        populateDemergerSecurityOptions();
+    }
+
+    function populateDemergerSecurityOptions(selectedParentId = "", selectedResultingId = "") {
+        const accountId = Number(elements.entryAccount.value);
+        const relationships = state.entryRelationships
+            .filter(item => item.accountId === accountId)
+            .sort((a, b) =>
+                a.securityName.localeCompare(b.securityName) ||
+                String(a.symbol || "").localeCompare(String(b.symbol || ""))
+            );
+
+        for (const [select, placeholder, selectedId] of [
+            [elements.demergerParent, "Choose parent security", selectedParentId],
+            [elements.demergerResulting, "Choose resulting security", selectedResultingId]
+        ]) {
+            select.replaceChildren(new Option(placeholder, ""));
+            relationships.forEach(item => {
+                addOption(select, item.relationshipId,
+                    `${item.securityName} (${item.symbol || "No symbol"})`);
+            });
+            select.value = selectedId ? String(selectedId) : "";
+        }
+        updateDemergerSecurityChoices();
+    }
+
+    function updateDemergerSecurityChoices() {
+        const parentId = elements.demergerParent.value;
+        Array.from(elements.demergerResulting.options).forEach(option => {
+            if (option.value) option.disabled = option.value === parentId;
+        });
+        if (elements.demergerResulting.value === parentId) {
+            elements.demergerResulting.value = "";
+        }
     }
 
     function closeEntrySecurityOptions() {
@@ -462,22 +539,42 @@
     }
 
     function setEntryTypeFields() {
-        const isCorporateAction =
-            ["BONUS", "SPLIT"].includes(elements.entryType.value);
+        const type = elements.entryType.value;
+        const isCorporateAction = ["BONUS", "SPLIT"].includes(type);
+        const isDemerger = type === "DEMERGER";
+        const isTrade = ["BUY", "SELL"].includes(type);
 
-        elements.tradeFields.hidden = isCorporateAction;
+        elements.singleSecurityField.hidden = isDemerger;
+        elements.demergerFields.hidden = !isDemerger;
+        elements.tradeFields.hidden = !isTrade;
         elements.corporateFields.hidden = !isCorporateAction;
 
-        elements.entryQuantity.required = !isCorporateAction;
-        elements.entryPrice.required = !isCorporateAction;
+        elements.entrySecurity.required = !isDemerger;
+        elements.entrySecuritySearch.required = !isDemerger;
+        elements.entryQuantity.required = isTrade;
+        elements.entryPrice.required = isTrade;
         elements.entryActionFrom.required = isCorporateAction;
         elements.entryActionTo.required = isCorporateAction;
+        elements.demergerParent.required = isDemerger;
+        elements.demergerResulting.required = isDemerger;
+        elements.demergerParentShares.required = isDemerger;
+        elements.demergerResultingShares.required = isDemerger;
+        elements.demergerAllocation.required = isDemerger;
 
-        elements.entryQuantity.disabled = isCorporateAction;
-        elements.entryPrice.disabled = isCorporateAction;
-        elements.entrySettlement.disabled = isCorporateAction;
+        elements.entrySecurity.disabled = isDemerger;
+        elements.entrySecuritySearch.disabled =
+            isDemerger || !elements.entryAccount.value || state.editingTransactionId !== null;
+        elements.entryQuantity.disabled = !isTrade;
+        elements.entryPrice.disabled = !isTrade;
+        elements.entrySettlement.disabled = !isTrade;
         elements.entryActionFrom.disabled = !isCorporateAction;
         elements.entryActionTo.disabled = !isCorporateAction;
+        elements.demergerParent.disabled = !isDemerger || !elements.entryAccount.value;
+        elements.demergerResulting.disabled = !isDemerger || !elements.entryAccount.value;
+        elements.demergerParentShares.disabled = !isDemerger;
+        elements.demergerResultingShares.disabled = !isDemerger;
+        elements.demergerAllocation.disabled = !isDemerger;
+        elements.demergerQuantityOverride.disabled = !isDemerger;
     }
 
     function setLocalToday() {
@@ -490,10 +587,13 @@
 
     function resetEntryForm() {
         state.editingTransactionId = null;
+        state.editingDemergerActionId = null;
         elements.entryTitle.textContent = "Add Security Transaction";
         elements.toggleEntryForm.textContent =
             elements.entryForm.hidden ? "Add transaction" : "Close form";
         elements.entryAccount.disabled = false;
+        elements.entryDate.disabled = false;
+        elements.entryType.disabled = false;
         elements.entrySecuritySearch.disabled = false;
         elements.entryForm.reset();
         elements.entrySecurity.value = "";
@@ -503,6 +603,13 @@
         closeEntrySecurityOptions();
         setLocalToday();
         elements.entryType.value = "BUY";
+        elements.demergerParent.value = "";
+        elements.demergerResulting.value = "";
+        elements.demergerParentShares.value = "";
+        elements.demergerResultingShares.value = "";
+        elements.demergerAllocation.value = "";
+        elements.demergerQuantityOverride.value = "";
+        populateDemergerSecurityOptions();
         setEntryTypeFields();
         elements.entryMessage.textContent = "";
         elements.saveEntry.disabled = false;
@@ -555,19 +662,55 @@
         elements.entryDate.focus();
     }
 
-    async function deleteTransaction(row) {
-        const type = String(row.transaction_type || "").toUpperCase();
-        const details = ["BONUS", "SPLIT"].includes(type)
-            ? `ratio ${row.corporate_action_from ?? "?"}:${row.corporate_action_to ?? "?"}`
-            : `quantity ${row.quantity ?? "?"}`;
+    function beginEditDemergerAction(row) {
+        resetEntryForm();
+        state.editingDemergerActionId = Number(row.demerger_action_id);
+        elements.entryAccount.value = String(row.account_id);
+        elements.entryAccount.disabled = true;
+        populateDemergerSecurityOptions(
+            row.parent_account_security_id,
+            row.resulting_account_security_id
+        );
+        elements.entryDate.value = row.transaction_date || "";
+        elements.entryDate.disabled = true;
+        elements.entryType.value = "DEMERGER";
+        elements.entryType.disabled = true;
+        elements.demergerParentShares.value = row.parent_shares ?? "";
+        elements.demergerResultingShares.value = row.resulting_shares ?? "";
+        elements.demergerAllocation.value = row.cost_allocation_percent ?? "";
+        elements.demergerQuantityOverride.value =
+            row.resulting_quantity_override ?? "";
+        elements.entryReference.value = row.reference ?? "";
+        elements.entryNotes.value = row.notes ?? "";
+        setEntryTypeFields();
+        elements.demergerParent.disabled = true;
+        elements.demergerResulting.disabled = true;
+        elements.entryTitle.textContent = "Edit Security Demerger";
+        elements.saveEntry.textContent = "Update demerger";
+        elements.entryMessage.textContent =
+            "Account, securities and date are fixed. Update the share ratio, official allocation percentage, reference or notes.";
+        elements.entryForm.hidden = false;
+        elements.toggleEntryForm.textContent = "Cancel editing";
+        elements.demergerParentShares.focus();
+    }
 
+    async function deleteTransaction(row) {
+        const type = String(row.event_type || row.transaction_type || "").toUpperCase();
+        const isDemerger = type === "DEMERGER";
+        const details = isDemerger
+            ? `Ratio: ${row.parent_shares}:${row.resulting_shares}\nCost allocation: ${row.cost_allocation_percent}%`
+            : (["BONUS", "SPLIT"].includes(type)
+                ? `ratio ${row.corporate_action_from ?? "?"}:${row.corporate_action_to ?? "?"}`
+                : `quantity ${row.quantity ?? "?"}`);
+        const subject = isDemerger
+            ? `${row.parent_security_name} → ${row.resulting_security_name}`
+            : `${row.security_name} (${row.symbol || "No symbol"})`;
         const confirmed = window.confirm(
-            `Delete this security transaction?\n\n` +
-            `Security: ${row.security_name} (${row.symbol || "No symbol"})\n` +
-            `Type: ${type}\n` +
-            `Date: ${row.transaction_date}\n` +
-            `${details}\n\n` +
-            `This may be rejected if it would make a later holding negative.`
+            `Delete this ${isDemerger ? "grouped demerger" : "security transaction"}?\n\n` +
+            `Security: ${subject}\nType: ${type}\nDate: ${row.transaction_date}\n${details}\n\n` +
+            (isDemerger
+                ? "Both demerger ledger legs will be deleted atomically."
+                : "Deletion may be rejected if it would make a later holding negative.")
         );
 
         if (!confirmed) return;
@@ -575,13 +718,13 @@
         elements.message.textContent = "Deleting transaction...";
 
         try {
-            const response = await fetch(
-                `${API.transactions}/${Number(row.transaction_id)}`,
-                {
-                    method: "DELETE",
-                    headers: { Accept: "application/json" }
-                }
-            );
+            const deleteUrl = isDemerger
+                ? `${API.demergerActions}/${Number(row.demerger_action_id)}`
+                : `${API.transactions}/${Number(row.transaction_id)}`;
+            const response = await fetch(deleteUrl, {
+                method: "DELETE",
+                headers: { Accept: "application/json" }
+            });
 
             const contentType = response.headers.get("content-type") || "";
             if (!contentType.includes("application/json")) {
@@ -616,16 +759,17 @@
         const button = event.target.closest("button[data-action]");
         if (!button) return;
 
-        const id = Number(button.dataset.transactionId);
-        const row = state.currentTransactions.get(id);
+        const row = state.currentTransactions.get(button.dataset.eventKey);
         if (!row) {
             elements.message.textContent =
                 "That transaction is no longer on this page. Refresh the history and try again.";
             return;
         }
 
+        const type = String(row.event_type || row.transaction_type || "").toUpperCase();
         if (button.dataset.action === "edit") {
-            beginEditTransaction(row);
+            if (type === "DEMERGER") beginEditDemergerAction(row);
+            else beginEditTransaction(row);
         } else if (button.dataset.action === "delete") {
             deleteTransaction(row);
         }
@@ -634,7 +778,14 @@
     async function submitEntryForm(event) {
         event.preventDefault();
 
-        if (!elements.entrySecurity.value) {
+        const transactionType = elements.entryType.value;
+        const isDemerger = transactionType === "DEMERGER";
+        const editingDemergerActionId = state.editingDemergerActionId;
+        const editingTransactionId = state.editingTransactionId;
+        const isEditingDemerger = editingDemergerActionId !== null;
+        const isEditingTransaction = editingTransactionId !== null;
+
+        if (!isDemerger && !elements.entrySecurity.value) {
             elements.entrySecuritySearch.setCustomValidity(
                 "Choose a security from the suggestions."
             );
@@ -642,124 +793,145 @@
             elements.entrySecuritySearch.focus();
             return;
         }
-
         elements.entrySecuritySearch.setCustomValidity("");
+        if (!elements.entryForm.reportValidity()) return;
 
-        if (!elements.entryForm.reportValidity()) {
-            return;
-        }
+        let payload;
+        let url;
+        let method;
 
-        const transactionType = elements.entryType.value;
-        const editingTransactionId = state.editingTransactionId;
-        const isEditing = editingTransactionId !== null;
-        const payload = {
-            transaction_date: elements.entryDate.value,
-            transaction_type: transactionType,
-            reference: elements.entryReference.value.trim() || null,
-            notes: elements.entryNotes.value.trim() || null
-        };
-
-        // New transactions must identify the account-security relationship.
-        // For edits, the backend updates the existing relationship in place.
-        if (!isEditing) {
-            payload.account_security_id = Number(elements.entrySecurity.value);
-        }
-
-        if (["BUY", "SELL"].includes(transactionType)) {
-            payload.quantity = elements.entryQuantity.value;
-            payload.price = elements.entryPrice.value;
-
-            if (elements.entrySettlement.value.trim() !== "") {
-                payload.settlement_amount = elements.entrySettlement.value;
-            }
+        if (isDemerger) {
+            payload = {
+                parent_account_security_id: Number(elements.demergerParent.value),
+                resulting_account_security_id: Number(elements.demergerResulting.value),
+                transaction_date: elements.entryDate.value,
+                parent_shares: elements.demergerParentShares.value,
+                resulting_shares: elements.demergerResultingShares.value,
+                cost_allocation_percent: elements.demergerAllocation.value,
+                resulting_quantity_override:
+                    elements.demergerQuantityOverride.value || null,
+                reference: elements.entryReference.value.trim() || null,
+                notes: elements.entryNotes.value.trim() || null
+            };
+            url = isEditingDemerger
+                ? `${API.demergerActions}/${editingDemergerActionId}`
+                : API.demergerActions;
+            method = isEditingDemerger ? "PUT" : "POST";
         } else {
-            payload.corporate_action_from = elements.entryActionFrom.value;
-            payload.corporate_action_to = elements.entryActionTo.value;
+            payload = {
+                transaction_date: elements.entryDate.value,
+                transaction_type: transactionType,
+                reference: elements.entryReference.value.trim() || null,
+                notes: elements.entryNotes.value.trim() || null
+            };
+            if (!isEditingTransaction) {
+                payload.account_security_id = Number(elements.entrySecurity.value);
+            }
+            if (["BUY", "SELL"].includes(transactionType)) {
+                payload.quantity = elements.entryQuantity.value;
+                payload.price = elements.entryPrice.value;
+                if (elements.entrySettlement.value.trim() !== "") {
+                    payload.settlement_amount = elements.entrySettlement.value;
+                }
+            } else {
+                payload.corporate_action_from = elements.entryActionFrom.value;
+                payload.corporate_action_to = elements.entryActionTo.value;
+            }
+            url = isEditingTransaction
+                ? `${API.transactions}/${editingTransactionId}`
+                : API.transactions;
+            method = isEditingTransaction ? "PUT" : "POST";
         }
 
         elements.saveEntry.disabled = true;
         elements.saveEntry.textContent = "Saving...";
-        elements.entryMessage.textContent = "Saving transaction...";
+        elements.entryMessage.textContent = isDemerger
+            ? "Saving grouped demerger..."
+            : "Saving transaction...";
 
         try {
-            const url = isEditing
-                ? `${API.transactions}/${editingTransactionId}`
-                : API.transactions;
             const response = await fetch(url, {
-                method: isEditing ? "PUT" : "POST",
+                method,
                 headers: {
                     "Content-Type": "application/json",
                     Accept: "application/json"
                 },
                 body: JSON.stringify(payload)
             });
-
             const contentType = response.headers.get("content-type") || "";
             if (!contentType.includes("application/json")) {
-                throw new Error(
-                    `Unexpected response from server (HTTP ${response.status}).`
-                );
+                throw new Error(`Unexpected response from server (HTTP ${response.status}).`);
             }
-
             const result = await response.json();
-
             if (!response.ok) {
                 let message = result.error ||
                     `Unable to save transaction (HTTP ${response.status}).`;
-
                 if (result.conflicting_transaction_date) {
                     message += ` Conflicting history starts on ${
                         result.conflicting_transaction_date
                     } (${result.conflicting_transaction_type || "transaction"}).`;
                 }
-
                 throw new Error(message);
             }
 
-            // Keep the relevant history filters after adding or editing.
-            const selectedRelationship =
-                Number(elements.entrySecurity.value);
-            const selectedSecurity = state.securities.find(security =>
-                (security.accounts || []).some(relationship =>
-                    Number(relationship.account_security_id) === selectedRelationship
-                )
-            );
-            const selectedRelationshipData = selectedSecurity?.accounts?.find(
-                relationship =>
-                    Number(relationship.account_security_id) === selectedRelationship
-            );
-
-            if (selectedRelationshipData) {
-                elements.account.value = String(selectedRelationshipData.account_id);
+            if (isDemerger) {
+                elements.account.value = String(elements.entryAccount.value);
+                const parentRelationship = Number(elements.demergerParent.value);
+                const parentSecurity = state.entryRelationships.find(
+                    item => item.relationshipId === parentRelationship
+                );
+                if (parentSecurity) elements.security.value = String(parentSecurity.securityId);
+            } else {
+                const selectedRelationship = Number(elements.entrySecurity.value);
+                const selectedSecurity = state.securities.find(security =>
+                    (security.accounts || []).some(relationship =>
+                        Number(relationship.account_security_id) === selectedRelationship
+                    )
+                );
+                const selectedRelationshipData = selectedSecurity?.accounts?.find(
+                    relationship =>
+                        Number(relationship.account_security_id) === selectedRelationship
+                );
+                if (selectedRelationshipData) {
+                    elements.account.value = String(selectedRelationshipData.account_id);
+                }
+                if (selectedSecurity) elements.security.value = String(selectedSecurity.id);
             }
-            if (selectedSecurity) {
-                elements.security.value = String(selectedSecurity.id);
-            }
 
-            elements.type.value = transactionType;
+            elements.type.value = isDemerger ? "DEMERGER" : transactionType;
             state.page = 1;
             resetEntryForm();
             elements.entryForm.hidden = true;
             elements.toggleEntryForm.textContent = "Add transaction";
             await loadTransactions();
 
-            elements.message.textContent = isEditing
-                ? `Transaction ${editingTransactionId} updated successfully.`
-                : `Transaction saved successfully (ID ${result.transaction_id}).`;
+            if (isDemerger) {
+                elements.message.textContent = isEditingDemerger
+                    ? `Demerger ${editingDemergerActionId} updated successfully.`
+                    : `Demerger saved successfully (action ID ${result.demerger_action_id}).`;
+            } else {
+                elements.message.textContent = isEditingTransaction
+                    ? `Transaction ${editingTransactionId} updated successfully.`
+                    : `Transaction saved successfully (ID ${result.transaction_id}).`;
+            }
         } catch (error) {
             elements.entryMessage.textContent =
                 error.message || "Unable to save transaction.";
         } finally {
             elements.saveEntry.disabled = false;
-            elements.saveEntry.textContent =
-                state.editingTransactionId === null
-                    ? "Save transaction"
-                    : "Update transaction";
+            elements.saveEntry.textContent = state.editingDemergerActionId !== null
+                ? "Update demerger"
+                : state.editingTransactionId !== null
+                    ? "Update transaction"
+                    : "Save transaction";
         }
     }
 
     elements.toggleEntryForm.addEventListener("click", () => {
-        if (state.editingTransactionId !== null) {
+        if (
+            state.editingTransactionId !== null ||
+            state.editingDemergerActionId !== null
+        ) {
             resetEntryForm();
             elements.entryForm.hidden = true;
             elements.toggleEntryForm.textContent = "Add transaction";
@@ -788,8 +960,11 @@
         elements.entrySecuritySearch.disabled = !elements.entryAccount.value;
         elements.entrySecuritySearch.setCustomValidity("");
         renderEntrySecurityOptions();
+        populateDemergerSecurityOptions();
+        setEntryTypeFields();
     });
 
+    elements.demergerParent.addEventListener("change", updateDemergerSecurityChoices);
     elements.entrySecuritySearch.addEventListener("focus", renderEntrySecurityOptions);
     elements.entrySecuritySearch.addEventListener("input", () => {
         elements.entrySecurity.value = "";

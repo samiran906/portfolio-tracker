@@ -129,6 +129,8 @@ The selected transaction types are:
 - SELL
 - BONUS
 - SPLIT
+- DEMERGER_OUT
+- DEMERGER_IN
 
 Important semantics:
 
@@ -137,6 +139,43 @@ Important semantics:
 - Settlement amount represents the actual trade settlement value and does not include a separately calculated charge model.
 - Price precision and quantity precision are defined in the database; inspect the actual column types before changing them.
 - BONUS and SPLIT are corporate actions affecting quantity and per-unit cost basis. Their treatment is implemented in holding/cost-basis functions and should not be replaced by manually editing prior BUY rows without an approved migration.
+- The user-facing transaction type is DEMERGER. It is persisted as
+  DEMERGER_OUT and DEMERGER_IN, the two linked ledger legs of one action.
+  They are managed through the demerger-action API, not as independent
+  ordinary transactions.
+
+### Linked security demergers
+
+`security_demerger_actions` is the master record for a demerger event.
+It identifies the account, parent and resulting account-security
+associations, ledger date, announced share ratio, official cost-allocation
+percentage, allocated cost basis, reference and notes.
+
+`security_transactions.demerger_action_id` links the two ledger legs to
+the master action:
+
+- DEMERGER_OUT identifies the parent-side cost-basis allocation.
+- DEMERGER_IN records the resulting security's credited quantity and
+  transferred cost basis.
+- Both legs share the action date, reference and notes.
+- The parent share quantity is preserved; the allocated cost basis is
+  transferred to the resulting security.
+- The action and both legs are created, updated and deleted atomically.
+- Generic transaction edit/delete endpoints reject linked demerger legs;
+  the action endpoints own their lifecycle.
+
+The master action stores `parent_shares` and `resulting_shares` as the
+official entitlement ratio. The optional `resulting_quantity_override`
+column stores the actual credited quantity when it differs from the
+ratio-derived entitlement, for example when a fractional entitlement is
+excluded. It is nullable; NULL retains the ratio-derived behaviour.
+Application validation requires a positive override no greater than the
+ratio-derived entitlement.
+
+The backend validates the account/security associations, currency and
+active leaf classification before creating the action. The v1 workflow
+requires the resulting security and its account-security association to
+exist before the demerger is entered.
 
 ## 4. Cash transactions and account transfers
 
@@ -437,6 +476,8 @@ The following incremental migrations are present in the repository at the docume
 | 20261206_use_wallet_history_in_valuations.sql | Use wallet history for date-based account and total portfolio valuation |
 | 20261206_add_bank_balance_history.sql | Create bank snapshot history and bank as-of-date helper |
 | 20261206_use_bank_balance_history_in_valuations.sql | Wire bank history helper into account and total portfolio valuation |
+| 20261227_add_security_demerger_support.sql | Add linked demerger actions, transaction legs and security-only XIRR flows |
+| 20261228_add_demerger_quantity_override.sql | Add optional actual resulting quantity for fractional-entitlement handling |
 
 These migration files are part of the source-controlled deployment history. Keep them even after successful application. Do not apply them again blindly; inspect the current schema/function definitions and migration state first.
 

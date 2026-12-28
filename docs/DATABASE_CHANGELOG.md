@@ -334,3 +334,55 @@ The older planned-work entries in Section 6 describe the state at their
 original checkpoint. The current valuation and live quote-refresh
 implementation is documented in the later development records and
 `VALUATION_DESIGN.md`.
+
+
+## 11. 27–28 December 2026 — Linked security demergers
+
+### Applied migrations
+
+| Migration | Status | Purpose |
+|---|---|---|
+| `20261227_add_security_demerger_support.sql` | Applied and production schema verified | Adds `security_demerger_actions`, links transaction legs through `demerger_action_id`, adds DEMERGER_OUT/DEMERGER_IN support and updates security-level XIRR flow construction |
+| `20261228_add_demerger_quantity_override.sql` | Applied and production schema verified | Adds nullable `resulting_quantity_override NUMERIC(20,6)` with a positive-value CHECK constraint |
+
+The 28 December migration was applied to production `portfolio_db` with
+`ON_ERROR_STOP=1` and completed with COMMIT. The new column and constraint
+were inspected in PostgreSQL after application.
+
+### Schema and application behaviour
+
+- `security_demerger_actions` stores one master event and its official
+  ratio, cost-allocation percentage, allocated cost basis and metadata.
+- `security_transactions.demerger_action_id` associates the two linked
+  DEMERGER_OUT/DEMERGER_IN legs with that event.
+- The optional actual quantity override allows the credited whole-share
+  quantity to differ from the ratio-derived entitlement without falsifying
+  the official ratio.
+- The override is nullable, positive when supplied, limited to six decimal
+  places, and validated by the application not to exceed the ratio-derived
+  entitlement.
+- The API exposes create, update, delete and grouped transaction-event
+  operations. Linked legs are managed atomically through the action API.
+
+### Production verification
+
+- Automated Python suite: 255 tests passed before production migration
+  and restart.
+- Python compilation and JavaScript syntax checks passed.
+- Production migration completed and the new column/constraint were
+  verified.
+- `portfolio_flask.service` restarted successfully; the transaction-event
+  endpoint returned HTTP 200.
+- Browser validation confirmed the optional field is editable after a
+  hard refresh and that the existing HUL action remains editable with a
+  blank override.
+- HUL/KWIL and ITC/ITC Hotels actions were verified in the production
+  database, including their linked transaction legs and resulting
+  holdings/cost bases.
+- Security XIRR contained the two equal-and-opposite synthetic demerger
+  flows. Account-level and total-portfolio XIRR cash-flow queries each
+  returned zero demerger-referenced rows.
+
+The detailed corporate-action quantities and reconciliations are recorded
+in `PORTFOLIO_DATA_MIGRATION_STATUS.md`. The XIRR accounting boundary is
+described in `VALUATION_DESIGN.md`.

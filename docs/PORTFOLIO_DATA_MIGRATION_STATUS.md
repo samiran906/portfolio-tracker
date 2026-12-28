@@ -1,6 +1,6 @@
 # Portfolio Data Migration and Reconciliation
 
-Status date: 27 December 2026
+Status date: 28 December 2026
 
 This document records the portfolio data migration work completed after
 commit `789d9c6` (`Standardize ten-year market data history`).
@@ -95,17 +95,71 @@ The resulting column definition was verified as:
 - Precision: 20
 - Scale: 8
 
-## 4. Special holdings and pending backend work
+## 4. Demerger implementation and reconciliation
 
-### ITC Hotels demerger
-ITC Hotels shares were received through the ITC demerger. The entitlement
-and cost allocation were reconciled from the supplied holdings and
-transaction information. Fractional cash-in-lieu was not included because
-the amount was unavailable.
+Generalized linked demerger support is implemented and production-validated.
+The feature records one grouped corporate-action event backed by two linked
+security transaction legs.
 
-### KWIL demerger
-KWIL shares were received through the HUL demerger. The share entitlement
-and 1.91% cost allocation were reconciled against the supplied figures.
+### HUL to KWIL
+
+- Allotment/ledger date: 12 December 2025.
+- Effective date: 1 December 2025.
+- Record date: 5 December 2025.
+- Official entitlement: 1 KWIL share for every 1 HUL share.
+- Official cost allocation to KWIL: 1.91%.
+- Actual resulting quantity: 20 KWIL shares.
+- Cost transferred from HUL: INR 909.06.
+- HUL retained cost basis at the demerger: INR 46,685.94.
+- The two linked legs are transaction IDs 1297 and 1298.
+- After subsequent HUL purchases, the combined current HUL/KWIL cost basis was INR 58,020.00.
+
+The ledger date uses the confirmed allotment date. The action notes retain
+the effective and record dates.
+
+### ITC to ITC Hotels
+
+- Ledger date: 6 January 2025 (record date).
+- Scheme effective date: 1 January 2025.
+- Official entitlement: 1 ITC Hotels share for every 10 ITC shares.
+- Official cost allocation to ITC Hotels: 13.51%; ITC retains 86.49%.
+- Actual resulting quantity recorded: 12 ITC Hotels shares.
+- The 125-share record-date holding implied a 12.5-share ratio entitlement.
+  The optional actual-quantity override records the 12 whole shares;
+  the 0.5 fractional entitlement is excluded.
+- No fractional cash settlement was recorded because its amount was
+  unavailable.
+- Pre-demerger ITC cost basis: INR 30,002.13775.
+- Cost transferred to ITC Hotels: INR 4,053.29.
+- ITC retained cost basis immediately after allocation: INR 25,948.85.
+- The two linked legs are transaction IDs 1299 and 1300.
+
+After subsequent ITC purchases, the verified current holdings were:
+
+| Security | Quantity | Cost basis |
+|---|---:|---:|
+| ITC | 162 | INR 38,743.85 |
+| ITC Hotels | 12 | INR 4,053.29 |
+| Combined | | INR 42,797.14 |
+
+The combined cost basis is preserved, subject to currency rounding.
+
+### Shared accounting and implementation rules
+
+- The official entitlement ratio is stored independently of the optional
+  actual resulting quantity.
+- A blank override uses the ratio-derived quantity.
+- A supplied override must be positive, have at most six decimal places,
+  and not exceed the ratio-derived entitlement.
+- Cost allocation is calculated from the parent cost basis immediately
+  before the action and the officially disclosed allocation percentage.
+- Parent quantity is not reduced by the demerger. The action transfers
+  allocated cost basis to the resulting security.
+- The parent and resulting security must satisfy the backend's account,
+  currency and active leaf-classification validations.
+- Create, update and delete operate atomically on the grouped action and
+  its two linked transaction legs.
+- Fractional cash-in-lieu is not inferred or invented.
 
 ### KPITTECH ESOP
 Five shares are held through an ESOP acquisition. The acquisition date
@@ -114,20 +168,12 @@ record the holding without an external cash outflow and label its
 individual XIRR as ESOP. Its market value remains part of portfolio
 valuation and portfolio-level performance.
 
-### Required future enhancement
-The backend currently supports BUY, SELL, BONUS and SPLIT transactions,
-but not a linked demerger transaction.
+### Demerger implementation status
 
-A generalized demerger implementation is still pending. It should
-atomically:
-- Reduce the parent security's cost basis by the allocated amount.
-- Create the child security's allotted quantity and transferred cost basis.
-- Preserve the parent and child quantities correctly.
-- Record the entitlement ratio, relevant dates, allocation percentage,
-  and fractional-share/cash-in-lieu details where available.
-- Avoid treating either side of the demerger as an external XIRR cash flow.
-
-The demerger feature should support both ITC to ITC Hotels and HUL to KWIL.
+The generalized linked demerger implementation is complete. Both ITC to
+ITC Hotels and HUL to KWIL actions have been entered and validated in the
+production `portfolio_db` database. See the reconciliation records above
+and the 28 December 2026 development checkpoint.
 
 ## 5. Import and operational notes
 
@@ -143,9 +189,9 @@ The demerger feature should support both ITC to ITC Hotels and HUL to KWIL.
 
 ## 6. Next planned work
 
-1. Implement generalized linked demerger support in the backend and
-   transaction calculation views.
-2. Import and reconcile the ITC Hotels and KWIL demerger entries.
-3. Implement the agreed KPITTECH ESOP treatment.
-4. Reconcile overall portfolio valuation and performance after these
-   remaining holdings are represented correctly.
+1. Implement and validate the agreed KPITTECH ESOP treatment.
+2. Continue the broader portfolio valuation and performance reconciliation
+   after the ESOP holding is represented correctly.
+
+The ITC Hotels and KWIL demerger implementation and ledger entries are
+complete; they are no longer pending work.
