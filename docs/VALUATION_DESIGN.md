@@ -306,6 +306,31 @@ checks the cash-flow boundary; it does not assert that the numerical
 account or portfolio XIRR values were recalculated and compared before
 and after the action.
 
+### ESOP grant treatment
+
+An ESOP grant adds shares to the holding without adding acquisition cost.
+The grant quantity is included in the historical holding calculation, and
+the resulting shares are valued using the applicable security price just
+like other held shares:
+
+- Account valuation includes the grant shares in securities value.
+- Classification valuation includes them under the security's active leaf
+  classification.
+- Total-portfolio valuation includes them in consolidated securities value.
+- The grant does not create a cash contribution or withdrawal.
+
+The selected individual-security XIRR treatment is intentionally different.
+If an account-security has an ESOP grant dated on or before the requested
+valuation date, the individual security XIRR flow generator excludes that
+account-security's XIRR flows as a whole. It does not attempt to calculate
+a purchase-based return using a zero-cost grant as an investor cash flow.
+This exclusion does not remove the holding from account, classification
+or total-portfolio valuation, nor does it remove the aggregate account or
+portfolio terminal valuation.
+
+This is a deliberate boundary for the current implementation, not a
+general ESOP tax or employee-return calculation.
+
 ### Solver and validation
 
 The XIRR solver requires appropriate positive and negative dated flows and uses a numerical root-finding approach. Do not infer a valid XIRR merely from a displayed number; check the cash-flow list and terminal valuation. Classification-level XIRR should be tested separately when its cash-flow aggregation changes.

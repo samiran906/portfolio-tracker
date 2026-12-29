@@ -451,7 +451,7 @@ def create_security_demerger_blueprint(connection_factory):
             return jsonify({"error": "account_id must be positive"}), 400
         if security_id is not None and security_id <= 0:
             return jsonify({"error": "security_id must be positive"}), 400
-        if event_type and event_type not in {"BUY", "SELL", "BONUS", "SPLIT", "DEMERGER"}:
+        if event_type and event_type not in {"BUY", "SELL", "BONUS", "SPLIT", "ESOP_GRANT", "DEMERGER"}:
             return jsonify({"error": "unsupported transaction_type"}), 400
 
         filters, params = [], []

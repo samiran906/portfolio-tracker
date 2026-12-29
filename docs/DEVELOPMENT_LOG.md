@@ -944,3 +944,70 @@ cost bases INR 38,743.85 and INR 4,053.29 respectively.
 
 The feature and documentation changes are being prepared for local
 review and commit. No GitHub push is included in this checkpoint.
+
+
+## 29 December 2026 — ESOP grant support
+
+### Requirement and accounting decision
+
+Added support for recording employee stock-option plan shares as a
+zero-cost quantity addition. The selected implementation uses the
+`ESOP_GRANT` security transaction type rather than creating a separate
+ESOP subsystem.
+
+- Positive grant quantity is required.
+- Price and settlement amount are NULL.
+- Corporate-action ratio fields and demerger link are NULL.
+- Quantity held increases; cost basis is unchanged.
+- No account or portfolio cash flow is generated.
+- The grant is editable and deletable through the existing transaction
+  history workflow.
+
+### XIRR and valuation boundary
+
+Granted shares remain part of account, classification and total-portfolio
+market valuations. Individual security XIRR is excluded for the entire
+account-security when an ESOP grant exists on or before the valuation date.
+This avoids presenting a purchase-based security return for a position
+that includes zero-cost granted shares. Aggregate account and portfolio
+XIRR continue to use their normal cash-flow generators and terminal
+valuations.
+
+### Production implementation
+
+- Added migration `20261229_add_esop_grant_support.sql`.
+- Updated transaction constraints, holding/cost-basis calculations and
+  security-level XIRR flow functions.
+- Added the ESOP option and conditional form behaviour to the existing
+  Security Transactions UI.
+- Added ESOP support to transaction-event handling.
+
+The production migration completed successfully. The production schema
+was inspected after application, and the Flask service was restarted.
+
+### KPIT production verification
+
+Recorded five KPIT Technologies (`KPITTECH`) shares in Zerodha with
+grant date 1 January 2020. The stored row has NULL price and settlement
+amount. Holding verification returned quantity 5, cost basis 0 and
+average cost 0.
+
+As of 28 December 2026, the KPIT price was INR 539.90 and the grant
+shares contributed INR 2,699.50 to market value. The Zerodha account
+terminal valuation was INR 2,978,364.39 and the total-portfolio terminal
+valuation was approximately INR 5,993,764.71. Individual KPIT security
+XIRR transaction and valuation flow checks returned zero rows.
+
+### Validation
+
+- Full Python unittest suite: **255 tests passed**.
+- Python compilation passed.
+- `node --check static/js/transactions.js` passed.
+- `git diff --check` passed.
+- Production Flask service restarted successfully.
+- Browser hard-refresh validation confirmed the quantity field and
+  successful grant entry.
+- Production schema reference refreshed after the migration.
+
+The application, migration, schema reference and documentation changes
+are to be reviewed together before staging, committing and pushing.

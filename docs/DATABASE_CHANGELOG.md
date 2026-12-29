@@ -386,3 +386,55 @@ were inspected in PostgreSQL after application.
 The detailed corporate-action quantities and reconciliations are recorded
 in `PORTFOLIO_DATA_MIGRATION_STATUS.md`. The XIRR accounting boundary is
 described in `VALUATION_DESIGN.md`.
+
+
+## 12. 29 December 2026 — ESOP grant support
+
+### Applied migration
+
+| Migration | Status | Purpose |
+|---|---|---|
+| `20261229_add_esop_grant_support.sql` | Applied and production schema verified | Adds `ESOP_GRANT` to the supported security transaction types and updates transaction constraints, holding/cost-basis calculations and security-level XIRR flow construction |
+
+The migration was applied to production `portfolio_db` with
+`ON_ERROR_STOP=1` and completed with COMMIT.
+
+### Transaction and valuation behaviour
+
+- `ESOP_GRANT` requires a positive quantity.
+- `price` and `settlement_amount` are NULL; corporate-action ratio fields
+  and `demerger_action_id` are also NULL.
+- The grant increases quantity held without increasing cost basis.
+- The grant does not create account or portfolio cash flows.
+- Granted shares remain included in account, classification and
+  total-portfolio securities valuations.
+- If an account-security has an ESOP grant on or before the valuation
+  date, its individual security XIRR is excluded as a whole.
+- ESOP grants can be edited and deleted through the ordinary transaction
+  workflow.
+
+### Production verification
+
+The production example is five KPIT Technologies (`KPITTECH`) shares
+recorded in Zerodha with grant date 1 January 2020. The transaction was
+verified with quantity 5, NULL price and settlement amount, zero cost basis
+and zero average cost.
+
+As of 28 December 2026, the KPIT price was INR 539.90, giving the five
+shares a market value of INR 2,699.50. The shares were included in the
+Zerodha account and total-portfolio terminal valuations. Individual KPIT
+security XIRR transaction and valuation flow checks both returned zero
+rows. Account and total-portfolio XIRR continued to use their aggregate
+terminal valuation flows.
+
+### Application validation and schema reference
+
+- Full Python unittest suite: **255 tests passed**.
+- Python compilation and JavaScript syntax checks passed.
+- `git diff --check` passed.
+- Production Flask service restarted successfully.
+- Browser hard-refresh validation confirmed the ESOP quantity field and
+  successful recording of the five-share grant.
+- `docs/DATABASE_SCHEMA_REFERENCE.sql` was refreshed from the production
+  public schema after the migration. It is a schema-only reference
+  snapshot, not a migration.

@@ -177,6 +177,30 @@ active leaf classification before creating the action. The v1 workflow
 requires the resulting security and its account-security association to
 exist before the demerger is entered.
 
+### ESOP grants
+
+`ESOP_GRANT` records shares granted to an account-security association
+without recording a purchase payment.
+
+- Quantity must be positive.
+- `price` and `settlement_amount` must be NULL.
+- Corporate-action ratio fields and `demerger_action_id` must be NULL.
+- The grant increases the held quantity but does not increase cost basis.
+- The resulting average cost remains unchanged; a holding consisting only
+  of granted shares has zero cost basis and zero average cost.
+- Grants use the ordinary transaction history and can be edited or deleted
+  through the generic transaction workflow.
+
+The transaction is not a cash deposit, withdrawal or external investment
+flow. It must not create account or portfolio cash activity.
+
+The current implementation also applies a deliberate security-level XIRR
+boundary: when an account-security has an `ESOP_GRANT` dated on or before
+the requested valuation date, its individual security XIRR is excluded.
+This avoids reporting a conventional purchase-based return for a position
+containing granted shares with no recorded acquisition cost. The holding
+itself remains eligible for market valuation.
+
 ## 4. Cash transactions and account transfers
 
 ### Account cash transactions

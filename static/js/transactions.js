@@ -49,6 +49,9 @@
         entryQuantity: document.getElementById("entry-quantity"),
         entryPrice: document.getElementById("entry-price"),
         entrySettlement: document.getElementById("entry-settlement"),
+        entryPriceField: document.getElementById("entry-price-field"),
+        entrySettlementField: document.getElementById("entry-settlement-field"),
+        esopHint: document.getElementById("entry-esop-hint"),
         entryActionFrom: document.getElementById("entry-action-from"),
         entryActionTo: document.getElementById("entry-action-to"),
         entryReference: document.getElementById("entry-reference"),
@@ -543,15 +546,20 @@
         const isCorporateAction = ["BONUS", "SPLIT"].includes(type);
         const isDemerger = type === "DEMERGER";
         const isTrade = ["BUY", "SELL"].includes(type);
+        const isEsopGrant = type === "ESOP_GRANT";
+        const isQuantityEntry = isTrade || isEsopGrant;
 
         elements.singleSecurityField.hidden = isDemerger;
         elements.demergerFields.hidden = !isDemerger;
-        elements.tradeFields.hidden = !isTrade;
+        elements.tradeFields.hidden = !isQuantityEntry;
+        elements.entryPriceField.hidden = isEsopGrant;
+        elements.entrySettlementField.hidden = isEsopGrant;
+        elements.esopHint.hidden = !isEsopGrant;
         elements.corporateFields.hidden = !isCorporateAction;
 
         elements.entrySecurity.required = !isDemerger;
         elements.entrySecuritySearch.required = !isDemerger;
-        elements.entryQuantity.required = isTrade;
+        elements.entryQuantity.required = isQuantityEntry;
         elements.entryPrice.required = isTrade;
         elements.entryActionFrom.required = isCorporateAction;
         elements.entryActionTo.required = isCorporateAction;
@@ -564,7 +572,7 @@
         elements.entrySecurity.disabled = isDemerger;
         elements.entrySecuritySearch.disabled =
             isDemerger || !elements.entryAccount.value || state.editingTransactionId !== null;
-        elements.entryQuantity.disabled = !isTrade;
+        elements.entryQuantity.disabled = !isQuantityEntry;
         elements.entryPrice.disabled = !isTrade;
         elements.entrySettlement.disabled = !isTrade;
         elements.entryActionFrom.disabled = !isCorporateAction;
@@ -833,6 +841,8 @@
                 if (elements.entrySettlement.value.trim() !== "") {
                     payload.settlement_amount = elements.entrySettlement.value;
                 }
+            } else if (transactionType === "ESOP_GRANT") {
+                payload.quantity = elements.entryQuantity.value;
             } else {
                 payload.corporate_action_from = elements.entryActionFrom.value;
                 payload.corporate_action_to = elements.entryActionTo.value;

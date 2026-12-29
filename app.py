@@ -2555,9 +2555,9 @@ def create_app():
                 payload.get("transaction_type", "")
             ).strip().upper()
 
-            if transaction_type not in {"BUY", "SELL", "BONUS", "SPLIT"}:
+            if transaction_type not in {"BUY", "SELL", "BONUS", "SPLIT", "ESOP_GRANT"}:
                 raise ValueError(
-                    "transaction_type must be BUY, SELL, BONUS, or SPLIT"
+                    "transaction_type must be BUY, SELL, BONUS, SPLIT, or ESOP_GRANT"
                 )
 
             raw_date = payload.get("transaction_date")
@@ -2592,6 +2592,16 @@ def create_app():
 
                 action_from = None
                 action_to = None
+            elif transaction_type == "ESOP_GRANT":
+                quantity = parse_decimal("quantity")
+                if quantity <= 0:
+                    raise ValueError("quantity must be greater than zero")
+                if parse_decimal("price", required=False) is not None:
+                    raise ValueError("ESOP_GRANT price must be empty")
+                if parse_decimal("settlement_amount", required=False) is not None:
+                    raise ValueError("ESOP_GRANT settlement_amount must be empty")
+                price = settlement = None
+                action_from = action_to = None
             else:
                 quantity = None
                 price = None
@@ -2754,9 +2764,9 @@ def create_app():
             transaction_type = str(
                 payload.get("transaction_type", "")
             ).strip().upper()
-            if transaction_type not in {"BUY", "SELL", "BONUS", "SPLIT"}:
+            if transaction_type not in {"BUY", "SELL", "BONUS", "SPLIT", "ESOP_GRANT"}:
                 raise ValueError(
-                    "transaction_type must be BUY, SELL, BONUS, or SPLIT"
+                    "transaction_type must be BUY, SELL, BONUS, SPLIT, or ESOP_GRANT"
                 )
 
             raw_date = payload.get("transaction_date")
@@ -2790,6 +2800,16 @@ def create_app():
                     raise ValueError("settlement_amount cannot be negative")
                 action_from = None
                 action_to = None
+            elif transaction_type == "ESOP_GRANT":
+                quantity = parse_decimal("quantity")
+                if quantity <= 0:
+                    raise ValueError("quantity must be greater than zero")
+                if parse_decimal("price", required=False) is not None:
+                    raise ValueError("ESOP_GRANT price must be empty")
+                if parse_decimal("settlement_amount", required=False) is not None:
+                    raise ValueError("ESOP_GRANT settlement_amount must be empty")
+                price = settlement = None
+                action_from = action_to = None
             else:
                 quantity = price = settlement = None
                 action_from = parse_decimal("corporate_action_from")

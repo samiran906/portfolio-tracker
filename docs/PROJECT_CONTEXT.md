@@ -98,8 +98,9 @@ The association list is a current project snapshot, not a permanent limitation o
 ### Accounts and transactions
 
 - Accounts can be managed with account type, role, base currency, active state and funding model.
-- Security transactions include BUY, SELL, BONUS, SPLIT, DEMERGER_OUT
-  and DEMERGER_IN. Linked demergers are managed as one grouped action.
+- Security transactions include BUY, SELL, BONUS, SPLIT, DEMERGER_OUT,
+  DEMERGER_IN and ESOP_GRANT. Linked demergers are managed as one grouped
+  action; ESOP grants are recorded as zero-cost quantity additions.
 - Demerger actions preserve the announced share ratio and official
   cost-allocation percentage, with an optional actual resulting-quantity
   override for fractional-entitlement handling.
@@ -736,3 +737,58 @@ review and commit. Stage explicit reviewed paths only. Do not inspect,
 modify, execute, stage, commit or delete the protected
 `reset_portfolio_data.sh` or `reset_portfolio_data.sh.bak` files.
 No GitHub push is included unless explicitly authorised.
+
+
+## Latest project checkpoint — 29 December 2026
+
+### ESOP grant support
+
+`ESOP_GRANT` is supported in the existing Security Transactions workflow.
+A grant records a positive quantity with NULL price and settlement amount.
+It increases the holding quantity without increasing cost basis. The
+transaction can be edited or deleted through the normal transaction
+history workflow.
+
+The current security-level XIRR policy excludes an entire account-security
+from individual security XIRR when an ESOP grant exists on or before the
+valuation date. The holding remains included in account, classification
+and total-portfolio market valuations. No cash contribution or withdrawal
+is created by the grant.
+
+### Production example and verification
+
+- KPIT Technologies (`KPITTECH`), Zerodha account.
+- Grant date: 1 January 2020; quantity: 5 shares.
+- The recorded transaction has NULL price and settlement amount.
+- The holding calculation reports 5 shares, zero cost basis and zero
+  average cost.
+- As of 28 December 2026, the KPIT price was INR 539.90 and the five
+  shares contributed INR 2,699.50 to securities market value.
+- As of that date, Zerodha account terminal valuation was
+  INR 2,978,364.39 and total-portfolio terminal valuation was
+  approximately INR 5,993,764.71.
+- Individual KPIT security XIRR flow checks returned zero transaction
+  flows and zero valuation flows. Account and portfolio XIRR continued
+  to use their aggregate terminal valuations.
+
+These figures document the production verification snapshot; they are
+not fixed values or expected future prices and returns.
+
+### Migration, tests and deployment
+
+- `20261229_add_esop_grant_support.sql` was applied to production
+  `portfolio_db` and completed successfully.
+- The production schema constraints, holding calculations and security
+  XIRR functions were inspected after migration.
+- Python compilation and JavaScript syntax checks passed.
+- Full Python unittest suite: **255 tests passed**.
+- `git diff --check` passed.
+- `portfolio_flask.service` restarted successfully.
+- Browser hard-refresh validation confirmed the ESOP transaction form
+  displays the quantity field correctly and the five-share KPIT grant
+  was recorded.
+
+The production schema reference was refreshed from the live public schema
+after the migration. The schema snapshot is a reference export, not a
+migration. Preserve the local schema backup and stage only the reviewed
+tracked schema reference.
