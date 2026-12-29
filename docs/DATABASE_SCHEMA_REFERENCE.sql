@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict FUlDD2PXeAmStfrBuVCte8TiscEDPnD3hX501YL1yoCgqZgiyNW5zYfVUAuOk1N
+\restrict aqU9SGABaFAMPtw3qsOUYZl6ENWEgdk7eIasUFhJ7SqwuLuv5FKKdaI8A9vd2Zt
 
 -- Dumped from database version 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1)
 -- Dumped by pg_dump version 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1)
@@ -17,20 +17,6 @@ SET check_function_bodies = false;
 SET xmloption = content;
 SET client_min_messages = warning;
 SET row_security = off;
-
---
--- Name: public; Type: SCHEMA; Schema: -; Owner: -
---
-
-CREATE SCHEMA public;
-
-
---
--- Name: SCHEMA public; Type: COMMENT; Schema: -; Owner: -
---
-
-COMMENT ON SCHEMA public IS 'standard public schema';
-
 
 --
 -- Name: calculate_xirr_from_cash_flows(date[], numeric[]); Type: FUNCTION; Schema: public; Owner: -
@@ -1169,24 +1155,48 @@ CREATE FUNCTION public.get_security_xirr_cash_flows_as_of_date(p_account_securit
         st.account_security_id,
         st.transaction_date AS entry_date,
         CASE
-            WHEN st.transaction_type = 'BUY'
-                THEN -st.settlement_amount
-            WHEN st.transaction_type = 'SELL'
-                THEN st.settlement_amount
+            WHEN st.transaction_type = 'BUY' THEN -st.settlement_amount
+            WHEN st.transaction_type = 'SELL' THEN st.settlement_amount
         END AS amount,
         'INVESTMENT'::VARCHAR(30) AS entry_type,
         'GENERATED'::VARCHAR(20) AS origin,
         ('SECURITY_TXN-' || st.id)::VARCHAR(200) AS reference,
         (st.transaction_type || ' transaction for ' || s.name)::TEXT AS description,
         st.currency
-    FROM security_transactions st
-    JOIN account_securities ase
-        ON ase.id = st.account_security_id
-    JOIN securities s
-        ON s.id = ase.security_id
+    FROM public.security_transactions st
+    JOIN public.account_securities ase ON ase.id = st.account_security_id
+    JOIN public.securities s ON s.id = ase.security_id
     WHERE st.account_security_id = p_account_security_id
       AND st.transaction_date <= p_valuation_date
       AND st.transaction_type IN ('BUY', 'SELL')
+
+    UNION ALL
+
+    SELECT
+        st.account_security_id,
+        da.transaction_date AS entry_date,
+        CASE
+            WHEN st.transaction_type = 'DEMERGER_OUT' THEN da.allocated_cost_basis
+            WHEN st.transaction_type = 'DEMERGER_IN' THEN -da.allocated_cost_basis
+        END AS amount,
+        'INVESTMENT'::VARCHAR(30) AS entry_type,
+        'GENERATED'::VARCHAR(20) AS origin,
+        ('DEMERGER-' || da.id ||
+            CASE WHEN st.transaction_type = 'DEMERGER_OUT' THEN '-PARENT' ELSE '-RESULTING' END)
+            ::VARCHAR(200) AS reference,
+        CASE
+            WHEN st.transaction_type = 'DEMERGER_OUT'
+                THEN ('Demerger cost allocation retained by ' || s.name)::TEXT
+            ELSE ('Demerger cost allocation received by ' || s.name)::TEXT
+        END AS description,
+        st.currency
+    FROM public.security_transactions st
+    JOIN public.security_demerger_actions da ON da.id = st.demerger_action_id
+    JOIN public.account_securities ase ON ase.id = st.account_security_id
+    JOIN public.securities s ON s.id = ase.security_id
+    WHERE st.account_security_id = p_account_security_id
+      AND da.transaction_date <= p_valuation_date
+      AND st.transaction_type IN ('DEMERGER_OUT', 'DEMERGER_IN')
 
     UNION ALL
 
@@ -1200,12 +1210,11 @@ CREATE FUNCTION public.get_security_xirr_cash_flows_as_of_date(p_account_securit
         ('Market value of ' || v.security_name ||
          ' as of ' || v.valuation_date)::TEXT AS description,
         s.currency
-    FROM get_security_valuation_as_of_date(
+    FROM public.get_security_valuation_as_of_date(
         p_account_security_id,
         p_valuation_date
     ) v
-    JOIN securities s
-        ON s.id = v.security_id;
+    JOIN public.securities s ON s.id = v.security_id;
 $$;
 
 
@@ -1861,6 +1870,246 @@ CREATE TABLE public.account_securities (
 
 
 --
+-- Name: security_demerger_actions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.security_demerger_actions (
+    id bigint NOT NULL,
+    account_id bigint NOT NULL,
+    parent_account_security_id bigint NOT NULL,
+    resulting_account_security_id bigint NOT NULL,
+    transaction_date date NOT NULL,
+    parent_shares numeric(20,6) NOT NULL,
+    resulting_shares numeric(20,6) NOT NULL,
+    cost_allocation_percent numeric(7,4) NOT NULL,
+    allocated_cost_basis numeric(20,2) NOT NULL,
+    reference character varying(200),
+    notes text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    resulting_quantity_override numeric(20,6),
+    CONSTRAINT chk_security_demerger_actions_allocated_cost CHECK ((allocated_cost_basis >= (0)::numeric)),
+    CONSTRAINT chk_security_demerger_actions_allocation CHECK (((cost_allocation_percent > (0)::numeric) AND (cost_allocation_percent <= (100)::numeric))),
+    CONSTRAINT chk_security_demerger_actions_distinct CHECK ((parent_account_security_id <> resulting_account_security_id)),
+    CONSTRAINT chk_security_demerger_actions_ratio CHECK (((parent_shares > (0)::numeric) AND (resulting_shares > (0)::numeric))),
+    CONSTRAINT chk_security_demerger_resulting_quantity_override CHECK (((resulting_quantity_override IS NULL) OR (resulting_quantity_override > (0)::numeric)))
+);
+
+
+--
+-- Name: TABLE security_demerger_actions; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.security_demerger_actions IS 'Canonical grouped record for a demerger between two account-security holdings.';
+
+
+--
+-- Name: COLUMN security_demerger_actions.parent_shares; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.security_demerger_actions.parent_shares IS 'Parent-share denominator in the announced parent-to-resulting share ratio.';
+
+
+--
+-- Name: COLUMN security_demerger_actions.resulting_shares; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.security_demerger_actions.resulting_shares IS 'Resulting-share numerator in the announced parent-to-resulting share ratio.';
+
+
+--
+-- Name: COLUMN security_demerger_actions.cost_allocation_percent; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.security_demerger_actions.cost_allocation_percent IS 'Official company-disclosed percentage of parent cost basis allocated to the resulting security.';
+
+
+--
+-- Name: COLUMN security_demerger_actions.allocated_cost_basis; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.security_demerger_actions.allocated_cost_basis IS 'Currency-rounded cost basis transferred from the parent holding to the resulting holding.';
+
+
+--
+-- Name: COLUMN security_demerger_actions.resulting_quantity_override; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.security_demerger_actions.resulting_quantity_override IS 'Optional actual resulting quantity credited when fractional entitlement is excluded. Must be positive and must not exceed the ratio-derived entitlement.';
+
+
+--
+-- Name: security_transactions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.security_transactions (
+    id bigint NOT NULL,
+    account_security_id bigint NOT NULL,
+    transaction_date date NOT NULL,
+    transaction_type character varying(20) NOT NULL,
+    quantity numeric(20,6),
+    price numeric(20,8),
+    settlement_amount numeric(20,2),
+    currency character(3) NOT NULL,
+    reference character varying(200),
+    notes text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    corporate_action_from numeric(20,6),
+    corporate_action_to numeric(20,6),
+    demerger_action_id bigint,
+    CONSTRAINT chk_security_transactions_corporate_action CHECK (((((transaction_type)::text = ANY ((ARRAY['BUY'::character varying, 'SELL'::character varying, 'DEMERGER_OUT'::character varying, 'DEMERGER_IN'::character varying])::text[])) AND (corporate_action_from IS NULL) AND (corporate_action_to IS NULL)) OR (((transaction_type)::text = ANY ((ARRAY['BONUS'::character varying, 'SPLIT'::character varying])::text[])) AND (corporate_action_from IS NOT NULL) AND (corporate_action_to IS NOT NULL) AND (corporate_action_from > (0)::numeric) AND (corporate_action_to > (0)::numeric)))),
+    CONSTRAINT chk_security_transactions_demerger_link CHECK (((((transaction_type)::text = ANY ((ARRAY['DEMERGER_OUT'::character varying, 'DEMERGER_IN'::character varying])::text[])) AND (demerger_action_id IS NOT NULL)) OR (((transaction_type)::text = ANY ((ARRAY['BUY'::character varying, 'SELL'::character varying, 'BONUS'::character varying, 'SPLIT'::character varying])::text[])) AND (demerger_action_id IS NULL)))),
+    CONSTRAINT chk_security_transactions_price CHECK (((price IS NULL) OR (price >= (0)::numeric))),
+    CONSTRAINT chk_security_transactions_quantity CHECK ((quantity > (0)::numeric)),
+    CONSTRAINT chk_security_transactions_quantity_by_type CHECK (((((transaction_type)::text = ANY ((ARRAY['BUY'::character varying, 'SELL'::character varying])::text[])) AND (quantity IS NOT NULL) AND (quantity > (0)::numeric)) OR (((transaction_type)::text = ANY ((ARRAY['BONUS'::character varying, 'SPLIT'::character varying, 'DEMERGER_OUT'::character varying])::text[])) AND (quantity IS NULL)) OR (((transaction_type)::text = 'DEMERGER_IN'::text) AND (quantity IS NOT NULL) AND (quantity > (0)::numeric)))),
+    CONSTRAINT chk_security_transactions_settlement CHECK (((settlement_amount IS NULL) OR (settlement_amount >= (0)::numeric))),
+    CONSTRAINT chk_security_transactions_trade_values CHECK (((((transaction_type)::text = ANY ((ARRAY['BUY'::character varying, 'SELL'::character varying])::text[])) AND (price IS NOT NULL) AND (settlement_amount IS NOT NULL)) OR (((transaction_type)::text = ANY ((ARRAY['BONUS'::character varying, 'SPLIT'::character varying, 'DEMERGER_OUT'::character varying, 'DEMERGER_IN'::character varying])::text[])) AND (price IS NULL) AND (settlement_amount IS NULL)))),
+    CONSTRAINT chk_security_transactions_type CHECK (((transaction_type)::text = ANY ((ARRAY['BUY'::character varying, 'SELL'::character varying, 'BONUS'::character varying, 'SPLIT'::character varying, 'DEMERGER_OUT'::character varying, 'DEMERGER_IN'::character varying])::text[])))
+);
+
+
+--
+-- Name: account_security_transaction_calculations; Type: VIEW; Schema: public; Owner: -
+--
+
+CREATE VIEW public.account_security_transaction_calculations AS
+ WITH RECURSIVE ordered_transactions AS (
+         SELECT st.id AS transaction_id,
+            st.account_security_id,
+            st.transaction_date,
+            st.transaction_type,
+            st.quantity,
+            st.price,
+            st.settlement_amount,
+            st.currency,
+            st.corporate_action_from,
+            st.corporate_action_to,
+            st.demerger_action_id,
+            da.allocated_cost_basis AS demerger_cost_basis,
+            row_number() OVER (PARTITION BY st.account_security_id ORDER BY st.transaction_date, st.id) AS transaction_sequence
+           FROM (public.security_transactions st
+             LEFT JOIN public.security_demerger_actions da ON ((da.id = st.demerger_action_id)))
+        ), calculated AS (
+         SELECT ot.transaction_id,
+            ot.account_security_id,
+            ot.transaction_date,
+            ot.transaction_type,
+            ot.quantity,
+            ot.price,
+            ot.settlement_amount,
+            ot.currency,
+            ot.corporate_action_from,
+            ot.corporate_action_to,
+            ot.transaction_sequence,
+                CASE
+                    WHEN ((ot.transaction_type)::text = 'BUY'::text) THEN ot.quantity
+                    WHEN ((ot.transaction_type)::text = 'SELL'::text) THEN (- ot.quantity)
+                    WHEN ((ot.transaction_type)::text = ANY ((ARRAY['BONUS'::character varying, 'SPLIT'::character varying, 'DEMERGER_OUT'::character varying])::text[])) THEN (0)::numeric
+                    WHEN ((ot.transaction_type)::text = 'DEMERGER_IN'::text) THEN ot.quantity
+                    ELSE NULL::numeric
+                END AS quantity_change,
+                CASE
+                    WHEN ((ot.transaction_type)::text = 'BUY'::text) THEN COALESCE(ot.settlement_amount, (0)::numeric)
+                    WHEN ((ot.transaction_type)::text = 'DEMERGER_IN'::text) THEN ot.demerger_cost_basis
+                    WHEN ((ot.transaction_type)::text = 'DEMERGER_OUT'::text) THEN (- ot.demerger_cost_basis)
+                    WHEN ((ot.transaction_type)::text = ANY ((ARRAY['SELL'::character varying, 'BONUS'::character varying, 'SPLIT'::character varying])::text[])) THEN (0)::numeric
+                    ELSE NULL::numeric
+                END AS cost_change,
+                CASE
+                    WHEN ((ot.transaction_type)::text = 'BUY'::text) THEN ot.quantity
+                    WHEN ((ot.transaction_type)::text = 'SELL'::text) THEN (- ot.quantity)
+                    WHEN ((ot.transaction_type)::text = 'DEMERGER_IN'::text) THEN ot.quantity
+                    WHEN ((ot.transaction_type)::text = ANY ((ARRAY['BONUS'::character varying, 'SPLIT'::character varying, 'DEMERGER_OUT'::character varying])::text[])) THEN (0)::numeric
+                    ELSE NULL::numeric
+                END AS quantity_held,
+                CASE
+                    WHEN ((ot.transaction_type)::text = 'BUY'::text) THEN COALESCE(ot.settlement_amount, (0)::numeric)
+                    WHEN ((ot.transaction_type)::text = 'DEMERGER_IN'::text) THEN ot.demerger_cost_basis
+                    WHEN ((ot.transaction_type)::text = 'DEMERGER_OUT'::text) THEN (- ot.demerger_cost_basis)
+                    WHEN ((ot.transaction_type)::text = ANY ((ARRAY['SELL'::character varying, 'BONUS'::character varying, 'SPLIT'::character varying])::text[])) THEN (0)::numeric
+                    ELSE NULL::numeric
+                END AS cost_basis
+           FROM ordered_transactions ot
+          WHERE (ot.transaction_sequence = 1)
+        UNION ALL
+         SELECT ot.transaction_id,
+            ot.account_security_id,
+            ot.transaction_date,
+            ot.transaction_type,
+            ot.quantity,
+            ot.price,
+            ot.settlement_amount,
+            ot.currency,
+            ot.corporate_action_from,
+            ot.corporate_action_to,
+            ot.transaction_sequence,
+                CASE
+                    WHEN ((ot.transaction_type)::text = 'BUY'::text) THEN ot.quantity
+                    WHEN ((ot.transaction_type)::text = 'SELL'::text) THEN (- ot.quantity)
+                    WHEN ((ot.transaction_type)::text = ANY ((ARRAY['BONUS'::character varying, 'SPLIT'::character varying])::text[])) THEN (((c.quantity_held * ot.corporate_action_to) / ot.corporate_action_from) - c.quantity_held)
+                    WHEN ((ot.transaction_type)::text = 'DEMERGER_IN'::text) THEN ot.quantity
+                    WHEN ((ot.transaction_type)::text = 'DEMERGER_OUT'::text) THEN (0)::numeric
+                    ELSE NULL::numeric
+                END AS quantity_change,
+                CASE
+                    WHEN ((ot.transaction_type)::text = 'BUY'::text) THEN COALESCE(ot.settlement_amount, (0)::numeric)
+                    WHEN ((ot.transaction_type)::text = 'SELL'::text) THEN (- (
+                    CASE
+                        WHEN (c.quantity_held <> (0)::numeric) THEN (c.cost_basis / c.quantity_held)
+                        ELSE (0)::numeric
+                    END * ot.quantity))
+                    WHEN ((ot.transaction_type)::text = 'DEMERGER_OUT'::text) THEN (- ot.demerger_cost_basis)
+                    WHEN ((ot.transaction_type)::text = 'DEMERGER_IN'::text) THEN ot.demerger_cost_basis
+                    WHEN ((ot.transaction_type)::text = ANY ((ARRAY['BONUS'::character varying, 'SPLIT'::character varying])::text[])) THEN (0)::numeric
+                    ELSE NULL::numeric
+                END AS cost_change,
+                CASE
+                    WHEN ((ot.transaction_type)::text = 'BUY'::text) THEN (c.quantity_held + ot.quantity)
+                    WHEN ((ot.transaction_type)::text = 'SELL'::text) THEN (c.quantity_held - ot.quantity)
+                    WHEN ((ot.transaction_type)::text = 'BONUS'::text) THEN ((c.quantity_held * (ot.corporate_action_from + ot.corporate_action_to)) / ot.corporate_action_from)
+                    WHEN ((ot.transaction_type)::text = 'SPLIT'::text) THEN ((c.quantity_held * ot.corporate_action_to) / ot.corporate_action_from)
+                    WHEN ((ot.transaction_type)::text = 'DEMERGER_IN'::text) THEN (c.quantity_held + ot.quantity)
+                    WHEN ((ot.transaction_type)::text = 'DEMERGER_OUT'::text) THEN c.quantity_held
+                    ELSE NULL::numeric
+                END AS quantity_held,
+                CASE
+                    WHEN ((ot.transaction_type)::text = 'BUY'::text) THEN (c.cost_basis + COALESCE(ot.settlement_amount, (0)::numeric))
+                    WHEN ((ot.transaction_type)::text = 'SELL'::text) THEN (c.cost_basis - (
+                    CASE
+                        WHEN (c.quantity_held <> (0)::numeric) THEN (c.cost_basis / c.quantity_held)
+                        ELSE (0)::numeric
+                    END * ot.quantity))
+                    WHEN ((ot.transaction_type)::text = 'DEMERGER_OUT'::text) THEN (c.cost_basis - ot.demerger_cost_basis)
+                    WHEN ((ot.transaction_type)::text = 'DEMERGER_IN'::text) THEN (c.cost_basis + ot.demerger_cost_basis)
+                    WHEN ((ot.transaction_type)::text = ANY ((ARRAY['BONUS'::character varying, 'SPLIT'::character varying])::text[])) THEN c.cost_basis
+                    ELSE NULL::numeric
+                END AS cost_basis
+           FROM (calculated c
+             JOIN ordered_transactions ot ON (((ot.account_security_id = c.account_security_id) AND (ot.transaction_sequence = (c.transaction_sequence + 1)))))
+        )
+ SELECT transaction_id,
+    account_security_id,
+    transaction_date,
+    transaction_type,
+    quantity,
+    price,
+    settlement_amount,
+    currency,
+    corporate_action_from,
+    corporate_action_to,
+    transaction_sequence,
+    quantity_change,
+    cost_change,
+    quantity_held,
+    cost_basis,
+        CASE
+            WHEN (quantity_held <> (0)::numeric) THEN (cost_basis / quantity_held)
+            ELSE NULL::numeric
+        END AS average_cost
+   FROM calculated;
+
+
+--
 -- Name: securities; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1880,34 +2129,6 @@ CREATE TABLE public.securities (
 
 
 --
--- Name: security_transactions; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.security_transactions (
-    id bigint NOT NULL,
-    account_security_id bigint NOT NULL,
-    transaction_date date NOT NULL,
-    transaction_type character varying(20) NOT NULL,
-    quantity numeric(20,6),
-    price numeric(20,2),
-    settlement_amount numeric(20,2),
-    currency character(3) NOT NULL,
-    reference character varying(200),
-    notes text,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    corporate_action_from numeric(20,6),
-    corporate_action_to numeric(20,6),
-    CONSTRAINT chk_security_transactions_corporate_action CHECK (((((transaction_type)::text = ANY ((ARRAY['BUY'::character varying, 'SELL'::character varying])::text[])) AND (corporate_action_from IS NULL) AND (corporate_action_to IS NULL)) OR (((transaction_type)::text = ANY ((ARRAY['BONUS'::character varying, 'SPLIT'::character varying])::text[])) AND (corporate_action_from IS NOT NULL) AND (corporate_action_to IS NOT NULL) AND (corporate_action_from > (0)::numeric) AND (corporate_action_to > (0)::numeric) AND (price IS NULL) AND (settlement_amount IS NULL)))),
-    CONSTRAINT chk_security_transactions_price CHECK (((price IS NULL) OR (price >= (0)::numeric))),
-    CONSTRAINT chk_security_transactions_quantity CHECK ((quantity > (0)::numeric)),
-    CONSTRAINT chk_security_transactions_quantity_by_type CHECK (((((transaction_type)::text = ANY ((ARRAY['BUY'::character varying, 'SELL'::character varying])::text[])) AND (quantity IS NOT NULL) AND (quantity > (0)::numeric)) OR (((transaction_type)::text = ANY ((ARRAY['BONUS'::character varying, 'SPLIT'::character varying])::text[])) AND (quantity IS NULL)))),
-    CONSTRAINT chk_security_transactions_settlement CHECK (((settlement_amount IS NULL) OR (settlement_amount >= (0)::numeric))),
-    CONSTRAINT chk_security_transactions_trade_values CHECK (((((transaction_type)::text = ANY ((ARRAY['BUY'::character varying, 'SELL'::character varying])::text[])) AND (price IS NOT NULL) AND (settlement_amount IS NOT NULL)) OR (((transaction_type)::text = ANY ((ARRAY['BONUS'::character varying, 'SPLIT'::character varying])::text[])) AND (price IS NULL) AND (settlement_amount IS NULL)))),
-    CONSTRAINT chk_security_transactions_type CHECK (((transaction_type)::text = ANY ((ARRAY['BUY'::character varying, 'SELL'::character varying, 'BONUS'::character varying, 'SPLIT'::character varying])::text[])))
-);
-
-
---
 -- Name: account_security_holdings; Type: VIEW; Schema: public; Owner: -
 --
 
@@ -1920,24 +2141,17 @@ CREATE VIEW public.account_security_holdings AS
     s.symbol,
     s.instrument_type,
     s.currency,
-    sum(
-        CASE
-            WHEN ((st.transaction_type)::text = 'BUY'::text) THEN st.quantity
-            WHEN ((st.transaction_type)::text = 'SELL'::text) THEN (- st.quantity)
-            WHEN ((st.transaction_type)::text = 'BONUS'::text) THEN st.quantity
-            ELSE (0)::numeric
-        END) AS quantity_held,
-    sum(
-        CASE
-            WHEN ((st.transaction_type)::text = 'BUY'::text) THEN COALESCE(st.settlement_amount, (0)::numeric)
-            WHEN ((st.transaction_type)::text = 'SELL'::text) THEN (- COALESCE(st.settlement_amount, (0)::numeric))
-            ELSE (0)::numeric
-        END) AS net_transaction_value
+    calc.quantity_held,
+    calc.cost_basis AS net_transaction_value
    FROM (((public.account_securities ase
      JOIN public.accounts a ON ((a.id = ase.account_id)))
      JOIN public.securities s ON ((s.id = ase.security_id)))
-     JOIN public.security_transactions st ON ((st.account_security_id = ase.id)))
-  GROUP BY ase.id, ase.account_id, a.name, ase.security_id, s.name, s.symbol, s.instrument_type, s.currency;
+     JOIN LATERAL ( SELECT c.quantity_held,
+            c.cost_basis
+           FROM public.account_security_transaction_calculations c
+          WHERE (c.account_security_id = ase.id)
+          ORDER BY c.transaction_sequence DESC
+         LIMIT 1) calc ON (true));
 
 
 --
@@ -2067,130 +2281,6 @@ ALTER TABLE public.account_securities ALTER COLUMN id ADD GENERATED ALWAYS AS ID
     NO MAXVALUE
     CACHE 1
 );
-
-
---
--- Name: account_security_transaction_calculations; Type: VIEW; Schema: public; Owner: -
---
-
-CREATE VIEW public.account_security_transaction_calculations AS
- WITH RECURSIVE ordered_transactions AS (
-         SELECT st.id AS transaction_id,
-            st.account_security_id,
-            st.transaction_date,
-            st.transaction_type,
-            st.quantity,
-            st.price,
-            st.settlement_amount,
-            st.currency,
-            st.corporate_action_from,
-            st.corporate_action_to,
-            row_number() OVER (PARTITION BY st.account_security_id ORDER BY st.transaction_date, st.id) AS transaction_sequence
-           FROM public.security_transactions st
-        ), calculated AS (
-         SELECT ot.transaction_id,
-            ot.account_security_id,
-            ot.transaction_date,
-            ot.transaction_type,
-            ot.quantity,
-            ot.price,
-            ot.settlement_amount,
-            ot.currency,
-            ot.corporate_action_from,
-            ot.corporate_action_to,
-            ot.transaction_sequence,
-                CASE
-                    WHEN ((ot.transaction_type)::text = 'BUY'::text) THEN ot.quantity
-                    WHEN ((ot.transaction_type)::text = 'SELL'::text) THEN (- ot.quantity)
-                    WHEN ((ot.transaction_type)::text = ANY ((ARRAY['BONUS'::character varying, 'SPLIT'::character varying])::text[])) THEN (0)::numeric
-                    ELSE NULL::numeric
-                END AS quantity_change,
-                CASE
-                    WHEN ((ot.transaction_type)::text = 'BUY'::text) THEN COALESCE(ot.settlement_amount, (0)::numeric)
-                    WHEN ((ot.transaction_type)::text = ANY ((ARRAY['SELL'::character varying, 'BONUS'::character varying, 'SPLIT'::character varying])::text[])) THEN (0)::numeric
-                    ELSE NULL::numeric
-                END AS cost_change,
-                CASE
-                    WHEN ((ot.transaction_type)::text = 'BUY'::text) THEN ot.quantity
-                    WHEN ((ot.transaction_type)::text = 'SELL'::text) THEN (- ot.quantity)
-                    WHEN ((ot.transaction_type)::text = ANY ((ARRAY['BONUS'::character varying, 'SPLIT'::character varying])::text[])) THEN (0)::numeric
-                    ELSE NULL::numeric
-                END AS quantity_held,
-                CASE
-                    WHEN ((ot.transaction_type)::text = 'BUY'::text) THEN COALESCE(ot.settlement_amount, (0)::numeric)
-                    WHEN ((ot.transaction_type)::text = ANY ((ARRAY['SELL'::character varying, 'BONUS'::character varying, 'SPLIT'::character varying])::text[])) THEN (0)::numeric
-                    ELSE NULL::numeric
-                END AS cost_basis
-           FROM ordered_transactions ot
-          WHERE (ot.transaction_sequence = 1)
-        UNION ALL
-         SELECT ot.transaction_id,
-            ot.account_security_id,
-            ot.transaction_date,
-            ot.transaction_type,
-            ot.quantity,
-            ot.price,
-            ot.settlement_amount,
-            ot.currency,
-            ot.corporate_action_from,
-            ot.corporate_action_to,
-            ot.transaction_sequence,
-                CASE
-                    WHEN ((ot.transaction_type)::text = 'BUY'::text) THEN ot.quantity
-                    WHEN ((ot.transaction_type)::text = 'SELL'::text) THEN (- ot.quantity)
-                    WHEN ((ot.transaction_type)::text = ANY ((ARRAY['BONUS'::character varying, 'SPLIT'::character varying])::text[])) THEN (((c.quantity_held * ot.corporate_action_to) / ot.corporate_action_from) - c.quantity_held)
-                    ELSE NULL::numeric
-                END AS quantity_change,
-                CASE
-                    WHEN ((ot.transaction_type)::text = 'BUY'::text) THEN COALESCE(ot.settlement_amount, (0)::numeric)
-                    WHEN ((ot.transaction_type)::text = 'SELL'::text) THEN (- (
-                    CASE
-                        WHEN (c.quantity_held <> (0)::numeric) THEN (c.cost_basis / c.quantity_held)
-                        ELSE (0)::numeric
-                    END * ot.quantity))
-                    WHEN ((ot.transaction_type)::text = ANY ((ARRAY['BONUS'::character varying, 'SPLIT'::character varying])::text[])) THEN (0)::numeric
-                    ELSE NULL::numeric
-                END AS cost_change,
-                CASE
-                    WHEN ((ot.transaction_type)::text = 'BUY'::text) THEN (c.quantity_held + ot.quantity)
-                    WHEN ((ot.transaction_type)::text = 'SELL'::text) THEN (c.quantity_held - ot.quantity)
-                    WHEN ((ot.transaction_type)::text = 'BONUS'::text) THEN ((c.quantity_held * (ot.corporate_action_from + ot.corporate_action_to)) / ot.corporate_action_from)
-                    WHEN ((ot.transaction_type)::text = 'SPLIT'::text) THEN ((c.quantity_held * ot.corporate_action_to) / ot.corporate_action_from)
-                    ELSE NULL::numeric
-                END AS quantity_held,
-                CASE
-                    WHEN ((ot.transaction_type)::text = 'BUY'::text) THEN (c.cost_basis + COALESCE(ot.settlement_amount, (0)::numeric))
-                    WHEN ((ot.transaction_type)::text = 'SELL'::text) THEN (c.cost_basis - (
-                    CASE
-                        WHEN (c.quantity_held <> (0)::numeric) THEN (c.cost_basis / c.quantity_held)
-                        ELSE (0)::numeric
-                    END * ot.quantity))
-                    WHEN ((ot.transaction_type)::text = ANY ((ARRAY['BONUS'::character varying, 'SPLIT'::character varying])::text[])) THEN c.cost_basis
-                    ELSE NULL::numeric
-                END AS cost_basis
-           FROM (calculated c
-             JOIN ordered_transactions ot ON (((ot.account_security_id = c.account_security_id) AND (ot.transaction_sequence = (c.transaction_sequence + 1)))))
-        )
- SELECT transaction_id,
-    account_security_id,
-    transaction_date,
-    transaction_type,
-    quantity,
-    price,
-    settlement_amount,
-    currency,
-    corporate_action_from,
-    corporate_action_to,
-    transaction_sequence,
-    quantity_change,
-    cost_change,
-    quantity_held,
-    cost_basis,
-        CASE
-            WHEN (quantity_held <> (0)::numeric) THEN (cost_basis / quantity_held)
-            ELSE NULL::numeric
-        END AS average_cost
-   FROM calculated;
 
 
 --
@@ -2636,6 +2726,20 @@ ALTER TABLE public.securities ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
 
 
 --
+-- Name: security_demerger_actions_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.security_demerger_actions ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDENTITY (
+    SEQUENCE NAME public.security_demerger_actions_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
 -- Name: security_dividends; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -2770,7 +2874,33 @@ CREATE VIEW public.security_xirr_transaction_flows AS
    FROM ((public.security_transactions st
      JOIN public.account_securities ase ON ((ase.id = st.account_security_id)))
      JOIN public.securities s ON ((s.id = ase.security_id)))
-  WHERE ((st.transaction_type)::text = ANY ((ARRAY['BUY'::character varying, 'SELL'::character varying])::text[]));
+  WHERE ((st.transaction_type)::text = ANY ((ARRAY['BUY'::character varying, 'SELL'::character varying])::text[]))
+UNION ALL
+ SELECT st.id AS transaction_id,
+    st.account_security_id,
+    da.transaction_date AS entry_date,
+        CASE
+            WHEN ((st.transaction_type)::text = 'DEMERGER_OUT'::text) THEN da.allocated_cost_basis
+            WHEN ((st.transaction_type)::text = 'DEMERGER_IN'::text) THEN (- da.allocated_cost_basis)
+            ELSE NULL::numeric
+        END AS amount,
+    'INVESTMENT'::text AS entry_type,
+    'GENERATED'::text AS origin,
+    (('DEMERGER-'::text || (da.id)::text) ||
+        CASE
+            WHEN ((st.transaction_type)::text = 'DEMERGER_OUT'::text) THEN '-PARENT'::text
+            ELSE '-RESULTING'::text
+        END) AS reference,
+        CASE
+            WHEN ((st.transaction_type)::text = 'DEMERGER_OUT'::text) THEN ('Demerger cost allocation retained by '::text || (s.name)::text)
+            ELSE ('Demerger cost allocation received by '::text || (s.name)::text)
+        END AS description,
+    st.currency
+   FROM (((public.security_transactions st
+     JOIN public.security_demerger_actions da ON ((da.id = st.demerger_action_id)))
+     JOIN public.account_securities ase ON ((ase.id = st.account_security_id)))
+     JOIN public.securities s ON ((s.id = ase.security_id)))
+  WHERE ((st.transaction_type)::text = ANY ((ARRAY['DEMERGER_OUT'::character varying, 'DEMERGER_IN'::character varying])::text[]));
 
 
 --
@@ -3048,6 +3178,14 @@ ALTER TABLE ONLY public.securities
 
 
 --
+-- Name: security_demerger_actions security_demerger_actions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.security_demerger_actions
+    ADD CONSTRAINT security_demerger_actions_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: security_dividends security_dividends_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -3195,6 +3333,34 @@ CREATE INDEX idx_account_transfers_to_account ON public.account_transfers USING 
 
 
 --
+-- Name: idx_security_demerger_actions_account_date; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_security_demerger_actions_account_date ON public.security_demerger_actions USING btree (account_id, transaction_date, id);
+
+
+--
+-- Name: idx_security_demerger_actions_parent; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_security_demerger_actions_parent ON public.security_demerger_actions USING btree (parent_account_security_id, transaction_date);
+
+
+--
+-- Name: idx_security_demerger_actions_resulting; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_security_demerger_actions_resulting ON public.security_demerger_actions USING btree (resulting_account_security_id, transaction_date);
+
+
+--
+-- Name: idx_security_transactions_demerger_action; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_security_transactions_demerger_action ON public.security_transactions USING btree (demerger_action_id) WHERE (demerger_action_id IS NOT NULL);
+
+
+--
 -- Name: account_bank_balance_history account_bank_balance_history_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -3291,6 +3457,30 @@ ALTER TABLE ONLY public.security_classifications
 
 
 --
+-- Name: security_demerger_actions fk_security_demerger_actions_account; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.security_demerger_actions
+    ADD CONSTRAINT fk_security_demerger_actions_account FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: security_demerger_actions fk_security_demerger_actions_parent; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.security_demerger_actions
+    ADD CONSTRAINT fk_security_demerger_actions_parent FOREIGN KEY (parent_account_security_id) REFERENCES public.account_securities(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: security_demerger_actions fk_security_demerger_actions_resulting; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.security_demerger_actions
+    ADD CONSTRAINT fk_security_demerger_actions_resulting FOREIGN KEY (resulting_account_security_id) REFERENCES public.account_securities(id) ON DELETE RESTRICT;
+
+
+--
 -- Name: security_dividends fk_security_dividends_account_security; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -3320,6 +3510,14 @@ ALTER TABLE ONLY public.security_quotes
 
 ALTER TABLE ONLY public.security_transactions
     ADD CONSTRAINT fk_security_transactions_account_security FOREIGN KEY (account_security_id) REFERENCES public.account_securities(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: security_transactions fk_security_transactions_demerger_action; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.security_transactions
+    ADD CONSTRAINT fk_security_transactions_demerger_action FOREIGN KEY (demerger_action_id) REFERENCES public.security_demerger_actions(id) ON DELETE RESTRICT;
 
 
 --
@@ -3366,4 +3564,4 @@ ALTER TABLE ONLY public.xirr_ledger_sources
 -- PostgreSQL database dump complete
 --
 
-\unrestrict FUlDD2PXeAmStfrBuVCte8TiscEDPnD3hX501YL1yoCgqZgiyNW5zYfVUAuOk1N
+\unrestrict aqU9SGABaFAMPtw3qsOUYZl6ENWEgdk7eIasUFhJ7SqwuLuv5FKKdaI8A9vd2Zt
