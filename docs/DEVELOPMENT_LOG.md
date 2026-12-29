@@ -1011,3 +1011,232 @@ XIRR transaction and valuation flow checks returned zero rows.
 
 The application, migration, schema reference and documentation changes
 are to be reviewed together before staging, committing and pushing.
+
+## 29 December 2026 — Prepared security return summary optimization
+
+### Investigation and proposed change
+
+The security dashboard query plan showed two independent branches
+evaluating `get_security_valuation_as_of_date()` for the same
+account-security rows. The existing `security_return_summary` depended
+on `security_summary`, which caused its return branch to repeat the
+valuation work.
+
+Prepared `migrations/20261229_optimize_security_return_summary.sql`.
+The proposed view obtains portfolio account-security identities directly
+and uses a materialized `DISTINCT ON` latest-holdings CTE over
+`account_security_transaction_calculations`. It retains the nonzero
+holding filter and leaves the security XIRR cash-flow function and solver
+unchanged.
+
+### Read-only validation
+
+- Current and candidate return-summary views: 88 rows each; zero
+  differences in either direction using `EXCEPT ALL`.
+- Current security dashboard query: 5,210.116 ms.
+- Batched candidate dashboard query: 3,586.987 ms (approximately
+  31.2% faster in the observed run).
+- Shared buffer hits: 120,032 current versus 85,952 candidate.
+
+The plan and parity checks are read-only. The migration is prepared but
+has **not** been applied. No service restart, test-suite run against a
+changed database, commit or push is recorded for this optimization.
+
+## 29 December 2026 — Applied security return optimization and API benchmark
+
+Applied `migrations/20261229_optimize_security_return_summary.sql` to
+`portfolio_db`. PostgreSQL completed `BEGIN`, `CREATE VIEW` and `COMMIT`.
+
+Post-application verification:
+- The view exposes the original seven columns with unchanged data types.
+- `security_return_summary` returns 88 rows.
+- The deployed definition contains materialized `portfolio_securities`
+  and `latest_holdings` CTEs.
+- The existing security XIRR cash-flow function and solver are unchanged.
+
+Performance:
+- Security dashboard SQL: 5,210.116 ms before versus 3,600.051 ms after
+  (approximately 30.9% faster in the observed runs).
+- Shared buffer hits: 120,032 before versus 85,954 after.
+- `/api/dashboard`: five-run average 16.836 s, compared with the previous
+  18.35 s benchmark. All requests returned HTTP 200 and 47,337 bytes.
+- `/api/dashboard/current`: five-run average 6.761 s, compared with the
+  previous 6.70 s benchmark. All requests returned HTTP 200 and 69,018 bytes.
+
+The API timings are observed averages from five sequential requests.
+No Flask restart, commit or push was performed for this validation.
+
+Next investigation: classification summary valuation and XIRR branches.
+The previous combined classification query plan measured approximately
+4.98 seconds. Inspect the current view and function definitions and
+obtain a fresh `EXPLAIN (ANALYZE, BUFFERS)` before proposing changes.
+
+
+## 2026-12-29 — Classification summary V2 and API benchmark
+
+### Database validation
+- Applied `20261229_optimize_classification_summaries_v2.sql` after correcting the currency output type to `bpchar`.
+- Verified the deployed view schemas.
+- Ran read-only parity validation: `classification_summary` returned 5 live and 5 candidate rows with 0 differences; `classification_return_summary` returned 5 live and 5 candidate rows with 0 differences.
+- Confirmed the dependent `portfolio_reporting_reconciliation` view returned one row.
+- Existing reconciliation baseline remained unchanged:
+  - Valuation date: 2026-12-28.
+  - Portfolio value: 5,993,764.7099986059628688.
+  - Portfolio XIRR: 21.149580827068176%.
+  - Account total: 5,993,764.7100.
+  - Holding securities value: 4,331,808.1020.
+  - Classification securities value: 4,550,058.6847.
+  - Existing account/portfolio, holdings/portfolio and classifications/portfolio comparisons remain false, as before this optimization.
+
+### Database query benchmark
+- Classification dashboard query: 2,119.821 ms after V2, compared with 5,023.666 ms before V2.
+- Shared buffer hits decreased from 32,373 to 25,329.
+- Query execution time improved by approximately 57.8%.
+
+### API benchmark
+Five sequential requests per endpoint, all HTTP 200:
+
+| Endpoint | Average | Median | Min | Max | Response bytes |
+|---|---:|---:|---:|---:|---:|
+| `/api/dashboard` | 13.856 s | 13.861 s | 13.810 s | 13.910 s | 47,337 |
+| `/api/dashboard/current` | 6.794 s | 6.797 s | 6.749 s | 6.834 s | 69,018 |
+
+Compared with the previous recorded averages:
+- `/api/dashboard`: 16.836 s to 13.856 s, approximately 17.7% faster.
+- `/api/dashboard/current`: 6.761 s to 6.794 s, approximately 0.5% slower; effectively unchanged.
+
+Response sizes were unchanged. No Flask restart, Git staging, commit or push was performed as part of this benchmark and documentation update.
+
+### Follow-up investigation
+The V3 latest-price optimization has been applied and validated. The full classification summary query improved by approximately 44.2%, and the external sort/temp disk spill was eliminated. The next investigation is converted-position processing and currency conversion. Keep this separate from classification XIRR transaction-flow logic and require exact parity before any further database change.
+
+## 2026-12-29 — Classification summary V3–V5 optimization completion
+
+### V3: indexed latest-price lookup
+
+- Replaced the `DISTINCT ON` latest-price history scan in `classification_summary` with LATERAL backward index lookups.
+- Used `uq_security_prices_date` for 88 classified securities.
+- Deployed execution improved from 470.196 ms to 262.360 ms.
+- Shared buffer hits decreased from 6,342 to 5,019.
+- Temporary reads/writes decreased from 790/793 to zero.
+- Five-row candidate parity passed with zero differences.
+
+### V4: valuation FX reuse
+
+- Followed up on the converted-position and currency-conversion investigation identified after V3.
+- This completed the valuation FX-reuse portion of that investigation.
+- Investigated repeated valuation currency conversion.
+- The price history contained 188,978 rows but only two distinct currencies.
+- Added materialized distinct-currency and FX-rate CTEs to `classification_summary`.
+- Preserved missing-rate fallback and NULL behaviour.
+- Candidate parity against V3 returned five rows and zero differences.
+- Isolated deployed view execution measured 80.558 ms, compared with 262.360 ms after V3.
+- Confirmed the LATERAL lookup and valuation FX reuse markers after deployment.
+
+### V5: historical transaction FX reuse
+
+- Investigated repeated historical FX conversion in `classification_return_summary`.
+- The transaction set contained 1,167 rows and 527 distinct currency/date pairs.
+- Added a materialized distinct transaction FX lookup pipeline, retaining historical transaction dates.
+- Combined this with LATERAL latest-price lookup and valuation FX reuse.
+- Candidate parity returned five rows and zero differences.
+- All five XIRR values matched the deployed view exactly.
+- Applied V5 and verified the four-column output schema, five result rows, all optimization markers and the dependent reconciliation view.
+
+### Deployed V5 query plan
+
+| Metric | Before V5 | After V5 |
+|---|---:|---:|
+| Execution time | 1,675.039 ms | 444.116 ms |
+| Shared buffer hits | 18,992 | 5,714 |
+| Temporary blocks read | 790 | 0 |
+| Temporary blocks written | 793 | 0 |
+
+The deployed execution was approximately 73.5% faster. The pre-deployment candidate measured 438.773 ms.
+
+Plan observations:
+- Latest prices: 88 backward index scans through `uq_security_prices_date`.
+- Valuation FX: two distinct price currency lookups.
+- Historical transaction FX: 527 distinct currency/date lookups.
+- Historical FX lookup CTE execution was approximately 208 ms.
+- Reporting-date CTE execution was approximately 50.9 ms.
+- No temporary disk I/O remained.
+
+### API benchmark after V5
+
+Five sequential requests per endpoint:
+
+| Endpoint | Average | Median | Response bytes | Status |
+|---|---:|---:|---:|---|
+| `/api/dashboard` | 12.283 s | 12.291 s | 47,337 | All HTTP 200 |
+| `/api/dashboard/current` | 6.784 s | 6.772 s | 69,018 | All HTTP 200 |
+
+Compared with the preceding benchmark:
+- `/api/dashboard`: 13.690 s to 12.283 s, approximately 10.3% faster.
+- `/api/dashboard/current`: 6.744 s to 6.784 s, approximately 0.6% slower; effectively unchanged.
+
+The response sizes remained unchanged. The API results indicate that the classification XIRR optimization benefits the full dashboard endpoint, while the current endpoint remains dominated by other work.
+
+### Next investigation
+
+Profile `/api/dashboard/current` independently. Identify its SQL calls and measure individual query execution times before proposing another optimization. Avoid further classification changes unless new measurements identify a remaining classification bottleneck.
+
+No transaction or financial data was modified. No Flask restart, Git staging, commit or push was performed.
+
+## 29 December 2026 — Batched live security XIRR integration
+
+### Database implementation
+- Applied `migrations/20261229_optimize_live_xirr_valuation.sql`.
+- Optimized portfolio valuation using set-based latest-holdings selection.
+- Added `get_all_security_xirr_cash_flows_as_of_date(date)` to fetch
+  historical security XIRR flows in one database call.
+- Retained the original single-security function for compatibility.
+- Exact parity checks across 16 valuation dates returned zero differences.
+- Batched cash-flow function returned 1,258 rows across 87 eligible
+  securities.
+- No transaction or financial data was modified.
+
+### Python implementation
+- Updated `live_performance.py` to fetch security cash flows once per
+  live XIRR calculation rather than once per security.
+- Grouped batch results by `account_security_id`.
+- Kept current terminal values sourced from live valuation data.
+- Kept account XIRR, portfolio XIRR and the existing XIRR solver unchanged.
+- Updated `tests/test_live_performance.py` to assert the single batch call.
+- Full test suite: 255 tests passed.
+- `git diff --check` passed.
+
+### API benchmark
+
+Five sequential measured requests after a warm-up; all returned HTTP 200
+and 69,018 response bytes.
+
+| Run | `/api/dashboard/current` |
+|---|---:|
+| 1 | 2.570 s |
+| 2 | 2.876 s |
+| 3 | 2.734 s |
+| 4 | 2.769 s |
+| 5 | 2.684 s |
+| Average | 2.727 s |
+
+The previous five-request average after V5 was 6.784 seconds.
+The new average is approximately 59.8% faster, saving approximately
+4.06 seconds per request.
+
+The Flask service was restarted and verified active. The endpoint returned
+HTTP 200 on the health check and all five benchmark requests.
+No runtime errors appeared in the inspected service logs.
+
+The `/api/dashboard` endpoint was not rebenchmarked during this step.
+Its latest recorded five-request average remains 12.283 seconds.
+
+### Next phase
+
+Database optimization is paused. The next phase will focus on application
+and API code optimization, using fresh profiling measurements to identify
+Python-side orchestration, serialization and endpoint execution costs.
+Avoid speculative database changes. Preserve financial-output parity and
+the existing regression suite.
+
+No Git commit or push has been performed as part of this work.

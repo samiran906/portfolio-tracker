@@ -438,3 +438,190 @@ terminal valuation flows.
 - `docs/DATABASE_SCHEMA_REFERENCE.sql` was refreshed from the production
   public schema after the migration. It is a schema-only reference
   snapshot, not a migration.
+
+## 13. 29 December 2026 — Security return summary performance optimization
+
+### Historical preparation record — subsequently applied
+
+> The status below records the pre-deployment review stage. The migration was subsequently applied and verified in the section that follows.
+
+| Migration | Status | Purpose |
+|---|---|---|
+| `20261229_optimize_security_return_summary.sql` | Prepared for review; NOT APPLIED | Rewrites `security_return_summary` to batch latest-holding lookup instead of deriving its account-security rows through `security_summary` |
+
+The candidate keeps `security_summary` unchanged. It obtains portfolio
+account-security identifiers directly, materializes the latest
+transaction-calculated holding per account-security as of the reporting
+date, and retains the existing nonzero-quantity filter.
+
+The existing
+`get_security_xirr_cash_flows_as_of_date(bigint, date)` function and
+`calculate_security_xirr_from_cash_flows(date[], numeric[])` solver are
+not changed. Consequently, the existing ESOP-grant exclusion, demerger
+cash-flow treatment and terminal market-value flow construction remain
+in the existing cash-flow function.
+
+### Read-only validation
+
+- Candidate and current `security_return_summary` results matched using
+  `EXCEPT ALL` in both directions: 88 rows on each side and zero
+  differences.
+- Security dashboard query `EXPLAIN (ANALYZE, BUFFERS)` measured
+  5,210.116 ms for the current query and 3,586.987 ms for the batched
+  candidate, an observed improvement of approximately 31.2%.
+- Shared buffer hits decreased from 120,032 to 85,952, approximately
+  28.4%.
+- These are single observed query-plan measurements, not a controlled
+  repeated benchmark.
+
+The migration has not been executed. No database objects or financial
+data have been changed by this prepared migration. After explicit
+approval and application, inspect the resulting view, repeat parity and
+dashboard/API checks, and refresh the schema reference from the verified
+database definition.
+
+## 29 December 2026 — Security return optimization applied and verified
+
+Migration `20261229_optimize_security_return_summary.sql` was successfully
+applied to `portfolio_db`.
+
+- The deployed view retains all seven original columns and their data types.
+- The deployed view returns 88 rows.
+- The materialized portfolio-security and latest-holdings CTEs are present.
+- Existing security XIRR cash-flow generation and solver functions remain unchanged.
+
+### Post-application performance validation
+
+| Metric | Before | After |
+|---|---:|---:|
+| Security dashboard SQL | 5,210.116 ms | 3,600.051 ms |
+| Shared buffer hits | 120,032 | 85,954 |
+
+The deployed SQL query was approximately 30.9% faster in the observed run.
+This is a single-run comparison, not a controlled repeated benchmark.
+
+Five-request API benchmark averages:
+
+| Endpoint | Previous | After |
+|---|---:|---:|
+| `/api/dashboard` | 18.35 s | 16.836 s |
+| `/api/dashboard/current` | 6.70 s | 6.761 s |
+
+All ten API requests returned HTTP 200. Response sizes remained unchanged:
+47,337 bytes for `/api/dashboard` and 69,018 bytes for
+`/api/dashboard/current`.
+
+No commit, push or Flask restart was performed as part of this validation.
+
+
+## 2026-12-29 — Classification summary V2 optimization
+
+- Applied `migrations/20261229_optimize_classification_summaries_v2.sql`.
+- Optimized `classification_summary` and `classification_return_summary` using shared classification-level valuation and cash-flow calculations.
+- Preserved existing view column order and data types, including the unbounded `bpchar` currency column.
+- Validation against the original views: 5 rows in each view, zero differing rows.
+- Valuation parity was exact; XIRR comparison tolerance was 0.00000001 percentage points.
+- `portfolio_reporting_reconciliation` remained functional and returned one row.
+- Classification dashboard query benchmark:
+  - Before: 5,023.666 ms; 32,373 shared buffer hits.
+  - After: 2,119.821 ms; 25,329 shared buffer hits.
+  - Execution time improved by approximately 57.8%; shared buffer hits decreased by approximately 21.8%.
+- No transaction or financial data was modified.
+
+## 2026-12-29 — Classification summary V3 latest-price optimization
+
+- Applied `migrations/20261229_optimize_classification_summaries_v3.sql` to `portfolio_db`.
+- Changed only the `latest_prices` CTE in `classification_summary`.
+- Replaced `DISTINCT ON` over the security-price history with one backward index lookup per distinct security.
+- Reused the existing `uq_security_prices_date` index on `(security_id, price_date)`.
+- Left `classification_return_summary`, transaction flows, currency conversion, valuation aggregation and rounding unchanged.
+- Preserved all eight output columns, their order and types.
+- Exact parity validation: five live rows, five candidate rows, zero differing rows.
+- Verified that `portfolio_reporting_reconciliation` remains operational and returns one row.
+- No transaction or financial data was modified.
+
+| Metric | V2 deployed | V3 deployed |
+|---|---:|---:|
+| Classification summary execution | 470.196 ms | 262.360 ms |
+| Shared buffer hits | 6,342 | 5,019 |
+| Temporary blocks read | 790 | 0 |
+| Temporary blocks written | 793 | 0 |
+
+The deployed query was approximately 44.2% faster. The candidate pre-deployment benchmark was 260.380 ms, compared with 470.196 ms for the deployed V2 view.
+
+The latest-price branch now performs 88 backward index lookups instead of scanning 188,978 price rows and performing an external merge sort.
+
+No Flask restart, Git staging, commit or push was performed.
+
+## 2026-12-29 — Classification summary V4 valuation FX reuse
+
+- Applied `migrations/20261229_optimize_classification_summaries_v4.sql` to `portfolio_db`.
+- Retained the V3 LATERAL latest-price lookup through `uq_security_prices_date`.
+- Added materialized distinct-price-currency and valuation-date FX-rate CTEs.
+- Reused one FX rate per distinct price currency when converting classification positions.
+- Preserved NULL handling and missing-FX fallback behaviour.
+- Preserved valuation aggregation, rounding and the existing output schema.
+- Candidate parity against V3: five rows on each side, zero differing rows.
+- Verified `classification_summary` returned five rows and `portfolio_reporting_reconciliation` remained operational.
+- Isolated deployed `classification_summary` execution: 80.558 ms, compared with 262.360 ms after V3.
+- No transaction or financial data was modified.
+
+## 2026-12-29 — Classification return summary V5 historical FX reuse
+
+- Applied `migrations/20261229_optimize_classification_summaries_v5.sql` to `portfolio_db`.
+- Optimized `classification_return_summary` with:
+  - LATERAL indexed latest-price lookups.
+  - Reuse of valuation-date FX rates by distinct price currency.
+  - Reuse of historical transaction FX rates by distinct currency/date pair.
+- The tested transaction set contained 1,167 rows and 527 distinct currency/date pairs.
+- Historical FX rates continue to be resolved as of each transaction date.
+- Preserved the four-column output schema and existing XIRR solver.
+- Candidate parity: five live rows, five candidate rows, zero differing rows; all five XIRR values matched exactly.
+- Post-deployment checks confirmed all optimization markers, five classification rows and one row from `portfolio_reporting_reconciliation`.
+
+| Metric | Before V5 | V5 deployed |
+|---|---:|---:|
+| `classification_return_summary` execution | 1,675.039 ms | 444.116 ms |
+| Shared buffer hits | 18,992 | 5,714 |
+| Temporary blocks read | 790 | 0 |
+| Temporary blocks written | 793 | 0 |
+
+The deployed view was approximately 73.5% faster, with approximately 69.9% fewer shared buffer hits and no temporary disk I/O. The pre-deployment candidate measured 438.773 ms.
+
+No transaction or financial data was modified.
+
+### API benchmark after V5
+
+Five sequential requests per endpoint, all HTTP 200:
+
+| Endpoint | Previous average | V5 average | Response bytes |
+|---|---:|---:|---:|
+| `/api/dashboard` | 13.690 s | 12.283 s | 47,337 |
+| `/api/dashboard/current` | 6.744 s | 6.784 s | 69,018 |
+
+The `/api/dashboard` average improved by approximately 10.3%. `/api/dashboard/current` was approximately 0.6% slower, effectively unchanged.
+
+No Flask restart, Git staging, commit or push was performed.
+
+## 29 December 2026 — Live valuation and batched security XIRR
+
+Applied migration `20261229_optimize_live_xirr_valuation.sql` to
+`portfolio_db`.
+
+Changes:
+- Optimized `get_total_portfolio_valuation_as_of_date(date)` using
+  set-based latest-holdings selection.
+- Added `get_all_security_xirr_cash_flows_as_of_date(date)` for batched
+  historical security cash-flow retrieval.
+- Retained the existing single-security cash-flow function.
+- Preserved demerger, ESOP-grant, transaction-flow and valuation semantics.
+
+Validation:
+- Exact parity checks across 16 valuation dates returned zero differences
+  for portfolio valuation, portfolio XIRR cash flows and batched security
+  XIRR cash flows.
+- Batched function returned 1,258 rows across 87 eligible securities.
+- No financial or transaction data was modified.
+
+The migration was applied and verified on 29 December 2026.
+The associated Python integration is recorded in the development log.

@@ -91,29 +91,53 @@ def calculate_live_xirr(
         )
 
     securities_by_account = {}
+    securities_with_values = []
+
     for security in securities:
         account_id = security["account_id"]
         securities_by_account.setdefault(account_id, []).append(security)
 
-        native_value = security.get("native_value")
         account_security_id = security["account_security_id"]
-
-        if native_value is None:
+        if security.get("native_value") is None:
             security_xirr[account_security_id] = None
             continue
 
+        securities_with_values.append(security)
+
+    # Fetch historical security cash flows once for all securities.
+    # The SQL function preserves the existing BUY/SELL, demerger and
+    # ESOP-grant rules. Current terminal values still come from the
+    # live valuation data supplied by current_valuation.py.
+    security_flows_by_id = {}
+
+    if securities_with_values:
         rows = fetch_all(
             """
-            SELECT entry_date, amount, entry_type
-            FROM public.get_security_xirr_cash_flows_as_of_date(%s, %s);
+            SELECT
+                account_security_id,
+                entry_date,
+                amount,
+                entry_type
+            FROM public.get_all_security_xirr_cash_flows_as_of_date(%s);
             """,
-            (account_security_id, valuation_date),
+            (valuation_date,),
         )
+
+        for row in rows:
+            security_flows_by_id.setdefault(
+                row["account_security_id"], []
+            ).append(row)
+
+    for security in securities_with_values:
+        account_security_id = security["account_security_id"]
+
+        rows = security_flows_by_id.get(account_security_id, [])
+
         security_xirr[account_security_id] = _calculate_xirr_percent(
             fetch_all,
             rows,
             valuation_date,
-            native_value,
+            security["native_value"],
         )
 
     for account in accounts:

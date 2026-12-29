@@ -44,14 +44,16 @@ class LiveXirrTests(unittest.TestCase):
                     },
                 ]
 
-            if "get_security_xirr_cash_flows_as_of_date" in sql:
+            if "get_all_security_xirr_cash_flows_as_of_date" in sql:
                 return [
                     {
+                        "account_security_id": 17,
                         "entry_date": date(2024, 1, 1),
                         "amount": Decimal("-10"),
                         "entry_type": "BUY",
                     },
                     {
+                        "account_security_id": 17,
                         "entry_date": date(2026, 12, 21),
                         "amount": Decimal("12"),
                         "entry_type": "VALUATION",
@@ -97,6 +99,13 @@ class LiveXirrTests(unittest.TestCase):
             if "calculate_xirr_from_cash_flows" in sql
         ]
         self.assertEqual(len(solver_calls), 3)
+
+        batch_calls = [
+            (sql, params) for sql, params in calls
+            if "get_all_security_xirr_cash_flows_as_of_date" in sql
+        ]
+        self.assertEqual(len(batch_calls), 1)
+        self.assertEqual(batch_calls[0][1], (valuation_date,))
 
         # Current portfolio terminal value is INR.
         self.assertEqual(
@@ -154,7 +163,7 @@ class LiveXirrTests(unittest.TestCase):
         def fake_fetch_all(sql, params=None):
             calls.append(sql)
 
-            if "get_security_xirr_cash_flows_as_of_date" in sql:
+            if "get_all_security_xirr_cash_flows_as_of_date" in sql:
                 return []
 
             raise AssertionError(
@@ -181,7 +190,7 @@ class LiveXirrTests(unittest.TestCase):
         self.assertIsNone(result["security_xirr_percent"][17])
         self.assertEqual(len(calls), 1)
         self.assertIn(
-            "get_security_xirr_cash_flows_as_of_date",
+            "get_all_security_xirr_cash_flows_as_of_date",
             calls[0],
         )
 

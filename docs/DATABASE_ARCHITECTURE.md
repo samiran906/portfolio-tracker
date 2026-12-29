@@ -704,3 +704,159 @@ shared solver after generating each cash-flow series once.
 The detailed function definitions in `DATABASE_SCHEMA_REFERENCE.sql`
 remain tied to the snapshot date stated in that file. Regenerate and review that reference as a separate documentation task
 when the database function inventory is next refreshed.
+
+## 16. Security return summary performance optimization — 29 December 2026
+
+> Historical preparation record: the migration was subsequently applied and verified; see the applied validation section below.
+
+Migration `20261229_optimize_security_return_summary.sql` has been
+prepared for review and is **not applied**.
+
+The existing `security_summary` view obtains each holding through
+`get_security_valuation_as_of_date()`. The former
+`security_return_summary` view selected from `security_summary`, so a
+dashboard query joining both views caused the valuation function to be
+evaluated independently in both branches.
+
+The prepared replacement decouples the return-summary row source from
+`security_summary`:
+
+- `portfolio_securities` materializes the account, account-security and
+  security identity rows for accounts whose role is `PORTFOLIO`.
+- `latest_holdings` materializes the latest row from
+  `account_security_transaction_calculations` for each account-security
+  at or before the reporting date, ordered by transaction date and
+  transaction ID descending.
+- Only nonzero holdings are included, matching the existing
+  `security_summary` population.
+- The existing security XIRR cash-flow function and array-based solver
+  remain unchanged. This preserves their terminal market-value flow,
+  ESOP-grant exclusion and linked demerger flow behaviour.
+
+Read-only `EXCEPT ALL` comparison returned 88 rows from both the current
+and candidate views, with zero rows differing in either direction.
+The dashboard query plan measured 5,210.116 ms for the current query and
+3,586.987 ms for the batched candidate (approximately 31.2% faster in
+that single observed run). Shared buffer hits fell from 120,032 to
+85,952. These timings are observational, not a controlled benchmark.
+
+At the time of this preparation record, the migration had not yet been
+applied. It was subsequently deployed and verified in the applied
+validation section below.
+
+## Security return summary optimization — applied validation
+
+The prepared migration `20261229_optimize_security_return_summary.sql`
+was subsequently applied successfully to `portfolio_db` on 29 December 2026.
+
+The deployed view preserves the original seven-column interface and
+returns 88 rows. Its `portfolio_securities` and `latest_holdings` CTEs
+are materialized, while the existing security XIRR cash-flow function
+and array-based solver remain unchanged.
+
+The deployed security dashboard query measured 3,600.051 ms and 85,954
+shared buffer hits, compared with the prior 5,210.116 ms and 120,032
+shared buffer hits. This is an observed single-run improvement of
+approximately 30.9%; it is not a controlled benchmark.
+
+The migration is applied. API benchmark results and the next
+classification-summary investigation are recorded in the development
+log and project context.
+
+
+## Classification reporting optimization — 2026-12-29
+
+The V2 classification reporting views reuse a shared reporting-date, classification-security, holdings, price, valuation and transaction-flow pipeline. This avoids repeatedly invoking classification valuation and XIRR calculations for each classification.
+
+Compatibility and correctness:
+- Existing output columns and types are preserved.
+- Both classification views passed parity validation: five rows each and zero differences.
+- Valuation comparison was exact. XIRR differences were checked against a tolerance of 0.00000001 percentage points.
+- The dependent `portfolio_reporting_reconciliation` view remains operational.
+
+Performance:
+- Classification dashboard query: 5,023.666 ms before and 2,119.821 ms after (approximately 57.8% faster).
+- Shared buffer hits: 32,373 before and 25,329 after.
+
+The subsequent V3 optimization replaced the latest-price scan and external sort with indexed LATERAL lookups. The remaining significant cost in the classification valuation query is converted-position processing, including currency conversion. This is reserved for a separate investigation; the classification XIRR view and its transaction-flow logic remain unchanged by V3.
+
+## Classification reporting optimizations V3–V5 — 2026-12-29
+
+The classification reporting pipeline received three successive optimizations.
+
+### V3 — Indexed latest-price lookup
+
+- Replaced the `DISTINCT ON` full price-history scan in `classification_summary` with a LATERAL lookup.
+- Uses the existing `uq_security_prices_date` index on `(security_id, price_date)`.
+- Performs 88 backward index lookups for the 88 classified securities.
+- Eliminates the 188,978-row price-history scan, external merge sort and associated temporary disk I/O.
+- Preserves all eight output columns and types.
+
+### V4 — Valuation FX-rate reuse
+
+- Added materialized distinct-price-currency and currency-rate CTEs.
+- Resolves the valuation-date FX rate once per distinct price currency instead of repeatedly converting each position.
+- Reuses the rate when converting cost and current values.
+- Preserves NULL handling and the existing missing-FX fallback behaviour.
+- Retains the V3 LATERAL latest-price lookup and the existing valuation aggregation and rounding.
+
+The isolated deployed `classification_summary` query measured 80.558 ms after V4, compared with 262.360 ms after V3.
+
+### V5 — Classification XIRR FX-rate reuse
+
+- Optimized `classification_return_summary`.
+- Retains the LATERAL latest-price lookup and valuation FX-rate reuse.
+- Builds a distinct set of historical transaction currency/date pairs and resolves each FX rate once.
+- Reuses those rates across transaction flows sharing the same currency and transaction date.
+- The tested data contained 1,167 transaction rows and 527 distinct currency/date pairs.
+- Historical FX conversion continues to use each transaction's own date, not the reporting date.
+- Preserves transaction signs, transaction dates, NULL behaviour, missing-FX fallback, terminal valuation flows and the existing XIRR solver.
+
+### Compatibility and correctness
+
+- V5 preserves the four-column `classification_return_summary` interface and its output types.
+- Candidate-to-live comparison returned five rows on each side and zero differing rows.
+- All five XIRR values matched exactly.
+- `portfolio_reporting_reconciliation` remained operational.
+- No transaction or financial data was modified.
+
+### Deployed performance
+
+- `classification_summary`: 80.558 ms after V4, compared with 262.360 ms after V3.
+- `classification_return_summary`: 1,675.039 ms before V5 and 444.116 ms after V5, approximately 73.5% faster.
+- V5 shared buffer hits: 5,714, compared with 18,992 before V5.
+- V5 temporary disk reads/writes: zero, compared with 790/793 before V5.
+
+The deployed V5 plan confirms 88 indexed latest-price lookups, two valuation currency-rate lookups and 527 historical transaction FX lookups. Historical transaction FX lookup remains a significant part of the view execution time.
+
+These are observed query-plan measurements, not controlled load tests.
+
+## 17. Live portfolio valuation and batched security XIRR — 29 December 2026
+
+Migration `20261229_optimize_live_xirr_valuation.sql` was applied and
+verified in `portfolio_db`.
+
+The database changes:
+- Replaced repeated per-security holding lookups in
+  `get_total_portfolio_valuation_as_of_date(date)` with a set-based
+  latest-holdings calculation.
+- Added `get_all_security_xirr_cash_flows_as_of_date(date)` to retrieve
+  historical security XIRR cash flows for all eligible securities in one
+  database call.
+- Retained the original single-security cash-flow function for
+  compatibility.
+- Preserved BUY/SELL, demerger cost-basis, ESOP-grant exclusion and
+  valuation-date behaviour.
+
+Validation:
+- Batched cash-flow function returned 1,258 rows across 87 securities.
+- Portfolio valuation and batched cash-flow parity checks passed across
+  16 valuation dates before deployment.
+- No transaction or financial data was modified.
+
+The Python integration in `live_performance.py` now invokes the batch
+function once and groups the returned rows by account-security ID.
+Current terminal values continue to come from live valuation data.
+The existing XIRR solver and account/portfolio XIRR paths are unchanged.
+
+The Python integration passed the complete 255-test suite.

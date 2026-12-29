@@ -792,3 +792,155 @@ The production schema reference was refreshed from the live public schema
 after the migration. The schema snapshot is a reference export, not a
 migration. Preserve the local schema backup and stage only the reviewed
 tracked schema reference.
+
+## Historical preparation record — security return optimization (29 December 2026)
+
+A security dashboard SQL optimization has been prepared for review:
+`migrations/20261229_optimize_security_return_summary.sql`.
+
+The proposed `security_return_summary` view batches latest-holding
+selection from `account_security_transaction_calculations` instead of
+depending on `security_summary`. The existing security XIRR cash-flow
+function and solver are unchanged, preserving the existing ESOP and
+demerger accounting boundaries.
+
+Read-only validation matched all 88 current and candidate return-summary
+rows exactly, with zero differences in either direction. The security
+dashboard query plan measured 5,210.116 ms for the current query and
+3,586.987 ms for the candidate, approximately 31.2% faster in the
+observed run. Shared buffer hits decreased from 120,032 to 85,952.
+
+**Historical status:** At the time of this entry, the migration was prepared but not yet applied. It was subsequently applied and verified, as recorded in the following performance-status section.
+
+## Performance status — 29 December 2026
+
+The security return summary optimization is now **APPLIED** to
+`portfolio_db` and verified.
+
+- Original view column names, order and types are preserved.
+- The view returns 88 rows.
+- Security dashboard SQL measured 3.600 seconds after application,
+  versus 5.210 seconds before (approximately 30.9% faster in the
+  observed comparison).
+- Shared buffer hits decreased from 120,032 to 85,954.
+- Five-run `/api/dashboard` average: 16.836 seconds, versus 18.35 seconds
+  previously; all responses HTTP 200, 47,337 bytes.
+- Five-run `/api/dashboard/current` average: 6.761 seconds, versus
+  6.70 seconds previously; all responses HTTP 200, 69,018 bytes.
+
+The next performance investigation is `classification_summary` joined
+with `classification_return_summary`. Its previous query plan measured
+approximately 4.98 seconds. Reinspect the live definitions and collect
+a fresh query plan before preparing any further migration.
+
+No commit or push has been performed. Do not apply any further migration
+without explicit approval.
+
+
+## Latest performance status — 2026-12-29
+
+Classification reporting V2 is applied and validated.
+
+- Both classification views passed parity validation with zero differing rows (five rows each).
+- The dependent portfolio reconciliation view remains functional.
+- Classification dashboard query execution improved from 5,023.666 ms to 2,119.821 ms (approximately 57.8%).
+- `/api/dashboard` five-request average: 13.856 seconds, approximately 17.7% faster than the previous 16.836-second benchmark.
+- `/api/dashboard/current` five-request average: 6.794 seconds, effectively unchanged from the previous 6.761-second benchmark.
+- Both endpoints returned HTTP 200 for all five requests, with unchanged response sizes.
+- No transaction or financial data was changed by this optimization.
+
+Next performance investigation targets: latest security-price lookup/sorting and historical transaction-flow currency conversion. Treat these as separate candidate optimizations and require parity validation before application.
+
+## Latest performance status — 2026-12-29 (Classification V3)
+
+Classification summary V3 is applied and verified in `portfolio_db`.
+
+- The `latest_prices` CTE now uses LATERAL backward index lookups through the existing `uq_security_prices_date` index.
+- Exact parity: five candidate and five deployed rows, zero differences.
+- All eight output columns and their types remain unchanged.
+- `portfolio_reporting_reconciliation` remains functional and returns one row.
+- Deployed classification summary execution: 470.196 ms before V3 and 262.360 ms after V3, approximately 44.2% faster.
+- Shared buffer hits decreased from 6,342 to 5,019.
+- Temporary disk reads and writes decreased from 790/793 to zero.
+- The price-history sequential scan and external merge sort were eliminated.
+- No transaction or financial data was modified.
+
+The next investigation is converted-position processing and currency conversion. Do not combine this with classification XIRR transaction-flow changes. Require parity validation and explicit approval before applying another migration.
+
+No Flask restart, Git staging, commit or push was performed.
+
+## Latest performance status — 2026-12-29 (Classification V3–V5)
+
+Classification reporting optimizations V3, V4 and V5 are applied and verified in `portfolio_db`.
+
+### Deployed database state
+
+- V3: `classification_summary` uses LATERAL backward index lookups through `uq_security_prices_date`.
+- V4: `classification_summary` reuses valuation-date FX rates per distinct price currency.
+- V5: `classification_return_summary` reuses historical FX rates per distinct transaction currency/date pair and retains valuation FX reuse and indexed latest-price lookup.
+- Existing output schemas and types are preserved.
+- V5 candidate parity returned five rows on each side and zero differences; all five XIRR values matched exactly.
+- `portfolio_reporting_reconciliation` remains operational.
+- No transaction or financial data was modified.
+
+### Query performance
+
+- `classification_summary`: 80.558 ms after V4, versus 262.360 ms after V3.
+- `classification_return_summary`: 444.116 ms after V5, versus 1,675.039 ms before V5 (approximately 73.5% faster).
+- V5 shared buffer hits: 5,714, down from 18,992.
+- V5 temporary disk reads and writes: zero.
+
+### API performance after V5
+
+Five sequential requests per endpoint, all HTTP 200:
+
+- `/api/dashboard`: 12.283-second average, 12.291-second median, 47,337 response bytes. Previous average: 13.690 seconds.
+- `/api/dashboard/current`: 6.784-second average, 6.772-second median, 69,018 response bytes. Previous average: 6.744 seconds.
+
+The full dashboard improved approximately 10.3% compared with the preceding benchmark. The current dashboard endpoint was effectively unchanged.
+
+### Next performance target
+
+Investigate `/api/dashboard/current` by profiling its individual SQL queries and application-side work. Collect fresh timings before proposing changes. Preserve exact financial-output parity and require explicit approval before applying any further migration.
+
+No Flask restart, Git staging, commit or push was performed.
+
+## Latest performance status — 29 December 2026 (Live XIRR batching)
+
+The live valuation and security XIRR database optimization is applied and
+verified in `portfolio_db`.
+
+- `get_total_portfolio_valuation_as_of_date(date)` uses set-based
+  latest-holdings selection.
+- `get_all_security_xirr_cash_flows_as_of_date(date)` retrieves historical
+  security cash flows in one batch.
+- The original single-security cash-flow function remains available.
+- Exact parity checks across 16 valuation dates returned zero differences.
+- Batched cash-flow result: 1,258 rows across 87 eligible securities.
+- Python integration in `live_performance.py` uses one batch query and
+  groups results by account-security ID.
+- Current terminal values, account XIRR, portfolio XIRR and the existing
+  solver behaviour are preserved.
+- Full Python test suite: 255 passed.
+
+### Latest API benchmark
+
+`/api/dashboard/current` five-request average:
+- Before batch integration: 6.784 seconds.
+- After batch integration: 2.727 seconds.
+- Improvement: approximately 59.8%.
+- All requests returned HTTP 200 with 69,018 response bytes.
+
+`/api/dashboard` latest recorded average remains 12.283 seconds; it was
+not rebenchmarked after this integration.
+
+### Current project direction
+
+The database optimization phase is paused. The next phase is application
+and API code optimization, starting with profiling endpoint orchestration,
+Python execution and response serialization. Further database changes
+should be driven by fresh measurements and exact parity validation.
+
+The two PostgreSQL recovery backups in `~/portfolio_backups` are retained.
+The protected `reset_portfolio_data.sh` and
+`reset_portfolio_data.sh.bak` files are also retained.
