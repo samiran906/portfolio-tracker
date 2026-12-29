@@ -1240,3 +1240,204 @@ Avoid speculative database changes. Preserve financial-output parity and
 the existing regression suite.
 
 No Git commit or push has been performed as part of this work.
+
+## 29 December 2026 — Batched security return summary migration
+
+### Investigation
+
+After the live security XIRR batching work, the dashboard profiler
+identified `security_summary` joined with `security_return_summary` as
+a significant remaining database cost.
+
+The previous `security_return_summary` implementation called
+`get_security_xirr_cash_flows_as_of_date()` separately for each
+account-security. The existing batch function already provided the
+same cash-flow rows across eligible securities in one call.
+
+### Candidate preparation and validation
+
+Prepared `migrations/20261229_batch_security_return_summary.sql`.
+
+The first candidate used an ordinary `batch_xirr` CTE. PostgreSQL
+inlined it, causing the batch aggregation to execute repeatedly.
+That candidate was rejected.
+
+The revised candidate declares `batch_xirr AS MATERIALIZED`, ensuring
+that the batch cash-flow aggregation is performed once and then joined
+to the eligible account-securities.
+
+Rollback-only validation:
+
+- Baseline view rows: 88.
+- Candidate view rows: 88.
+- Full seven-column comparison: zero differing rows.
+- Candidate query plan execution: 1,925.970 ms.
+- The validation transaction was rolled back; no changes persisted
+  during candidate testing.
+
+### Applied migration
+
+The user approved applying
+`20261229_batch_security_return_summary.sql`.
+The migration completed successfully with `CREATE VIEW` and `COMMIT`.
+
+Post-application verification:
+
+- `security_return_summary` returned 88 rows.
+- 87 rows had non-NULL XIRR values; one remained NULL.
+- The view definition uses `get_all_security_xirr_cash_flows_as_of_date`.
+- The batch aggregation is materialized.
+- The original seven-column view interface is retained.
+
+### API benchmark
+
+Five measured requests per endpoint after warm-up:
+
+| Endpoint | Previous average | New average | Response bytes |
+|---|---:|---:|---:|
+| `/api/dashboard` | 7.903 s | 6.235 s | 47,337 |
+| `/api/dashboard/current` | 2.770 s | 2.819 s | 69,018 |
+
+All requests returned HTTP 200. The full dashboard improved by
+approximately 21.1% compared with the preceding benchmark.
+The current endpoint remained effectively unchanged.
+
+### Updated dashboard profiler
+
+The subsequent profiler measured:
+
+- Total endpoint time: 6.297 s.
+- Total database fetch time: 6.256 s.
+- Time outside measured fetches: 0.040 s.
+- Total fetch calls: 27.
+
+Largest fetches:
+
+| Query | Time |
+|---|---:|
+| Account summary and account XIRR | 2.226 s |
+| Security summary and security XIRR | 1.945 s |
+| Classification summary | 0.550 s |
+| Portfolio summary and portfolio XIRR | 0.539 s |
+
+The account summary query is now the next investigation target.
+Collect its execution plan and inspect the valuation and account XIRR
+branches before proposing another database change.
+
+No transaction or financial data was modified. No Flask restart,
+Git staging, commit or push was performed as part of this migration.
+
+## 29 December 2026 — Flask account dashboard query optimization
+
+### Investigation and implementation
+
+The account query profiler measured approximately 2.226 seconds.
+The original join to `account_return_summary` caused PostgreSQL to
+inline the view and repeatedly evaluate its date and cash-flow branches.
+
+Updated only the account query in `app.py` to use an explicitly
+MATERIALIZED `account_returns` CTE. No database objects or financial
+data were changed.
+
+### Validation
+
+- Original query plan: 2,225.206 ms; 70,918 shared buffer hits.
+- Candidate query plan: 441.624 ms; 9,038 shared buffer hits.
+- Query-plan improvement: approximately 80.2%.
+- Baseline and candidate: 5 rows each; zero differences using
+  bidirectional EXCEPT ALL.
+- Full unittest suite: 255 passed in 0.524 seconds.
+
+### Deployment and API benchmark
+
+After approval, restarted `portfolio_flask.service` successfully.
+Gunicorn started with two workers.
+
+Five sequential localhost requests per endpoint:
+
+| Endpoint | Previous average | New average | New median | Bytes |
+|---|---:|---:|---:|---:|
+| `/api/dashboard` | 6.235 s | 4.491 s | 4.480 s | 47,337 |
+| `/api/dashboard/current` | 2.819 s | 2.711 s | 2.747 s | 69,018 |
+
+All requests returned HTTP 200. Response sizes were unchanged.
+The API averages improved approximately 28.0% and 3.8%.
+
+The SQL-plan and API improvements are separate measurements.
+These were sequential localhost requests, not a load test.
+
+### Next step
+
+Run a fresh profiler against the updated `/api/dashboard` endpoint
+before selecting the next optimization candidate.
+
+## 29 December 2026 — Security summary valuation optimization
+
+### Investigation and implementation
+
+The dashboard security query was identified as a major remaining
+database cost. A set-based replacement was prepared in
+`migrations/20261229_optimize_security_summary.sql`.
+
+The candidate reuses the recursive holdings calculation, selects
+the latest holding per account-security, and performs indexed
+backward price lookups. Existing batch security XIRR logic is
+unchanged.
+
+An initial CREATE OR REPLACE VIEW attempt exposed a column-type
+difference for `security_name`. The migration was corrected with
+an explicit unbounded character varying cast.
+
+### Correctness validation
+
+The candidate was tested inside a transaction and rolled back.
+
+- Dashboard baseline and candidate: 88 rows each.
+- Full dashboard parity, including XIRR: zero mismatches.
+- Reconciliation view: exact match.
+- All 14 security_summary columns retain their original contract.
+
+### Performance validation
+
+Full dashboard security query:
+
+| Metric | Original | Candidate |
+|---|---:|---:|
+| Execution time | 1,934.631 ms | 571.378 ms |
+| Shared buffer hits | 39,704 | 6,212 |
+
+Execution time improved approximately 70.5%.
+Candidate planning time was 7.603 ms, with no temporary I/O.
+
+### Deployment status
+
+Migration subsequently applied and verified; see the deployment benchmark below.
+No Flask restart or production data modification occurred.
+
+### Deployment and final API benchmark — 29 December 2026
+
+After explicit approval, applied
+`20261229_optimize_security_summary.sql` to `portfolio_db`.
+
+Post-deployment verification:
+- 88 security_summary rows, all valued.
+- All 14 original column names, order and types preserved.
+- portfolio_reporting_reconciliation exactly matches its baseline.
+- Flask service remained active; no restart required.
+
+Five sequential localhost `/api/dashboard` requests:
+
+| Metric | Result |
+|---|---:|
+| Average | 3.052 s |
+| Median | 3.049 s |
+| Minimum | 3.017 s |
+| Maximum | 3.081 s |
+| Response size | 47,337 bytes |
+| HTTP success | 5/5 |
+
+Average improved 32.1% against the previous 4.491 s benchmark.
+The overall dashboard average improved approximately 61.4%
+against the original 7.903 s baseline.
+
+These are sequential localhost measurements, not a load test.

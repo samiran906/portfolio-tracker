@@ -3112,6 +3112,13 @@ def create_app():
 
         accounts = _fetch_all(
             """
+            WITH account_returns AS MATERIALIZED (
+                SELECT
+                    account_id,
+                    valuation_date,
+                    account_xirr_percent
+                FROM account_return_summary
+            )
             SELECT
                 a.*,
                 ac.account_role,
@@ -3119,7 +3126,7 @@ def create_app():
             FROM account_summary a
             JOIN accounts ac
                 ON ac.id = a.account_id
-            LEFT JOIN account_return_summary ar
+            LEFT JOIN account_returns ar
                 ON ar.account_id = a.account_id
                AND ar.valuation_date = a.valuation_date
             ORDER BY a.total_account_value DESC;
