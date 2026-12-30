@@ -1483,3 +1483,108 @@ and latest NAV requests.
 
 No database schema or migration changes were required for these
 application-level changes.
+
+## 30 December 2026 — Batched NSE and Yahoo Finance dashboard quotes
+
+### Objective
+
+Reduce dashboard quote-refresh duration by avoiding repeated provider
+initialization and per-security Yahoo Finance requests. Preserve the
+existing quote eligibility rules, provider routing, timestamps,
+persistence behaviour and single-security APIs.
+
+### NSE provider optimization
+
+- Added a shared, lazily opened NSE provider session for quote batches.
+- The quote batch runner reuses that session across the NSE batch.
+- Removed the additional explicit one-second delay between NSE requests.
+  The NSE library's built-in request limiter remains responsible for
+  pacing.
+- Kept the normal single-security NSE quote path available.
+- Kept SGB Series GB on NSE only, without Yahoo Finance fallback.
+
+Standalone benchmark:
+- 45 of 45 securities succeeded.
+- Total duration: 14.99 seconds.
+- One shared NSE client was used.
+
+### Yahoo Finance provider optimization
+
+Added a batch quote method that performs two Yahoo Finance downloads
+for the complete ticker set:
+
+- Intraday one-minute candles (`period="1d"`, `interval="1m"`) supply
+  the latest available close and quote timestamp.
+- Daily candles (`period="5d"`, `interval="1d"`) supply current-day
+  open, high and low, plus the previous completed trading day's close.
+
+The implementation checks that the daily candle corresponds to the
+latest intraday trading date before using it as current-day OHLC.
+Per-ticker extraction and validation are independent, so one ticker's
+failure does not fail the whole batch.
+
+The existing single-security Yahoo Finance method remains available.
+
+### Service and runner integration
+
+- Added a batch refresh path to the market-data service.
+- INDmoney Yahoo Finance requests are collected into one batch.
+- Zerodha continues to use NSE as its primary provider.
+- Eligible Zerodha securities that fail on NSE are collected into the
+  same Yahoo Finance batch as INDmoney securities.
+- SGB Series GB is excluded from Yahoo fallback.
+- Successful NSE quotes are saved independently.
+- Yahoo results are saved independently per security.
+- Existing market-session and security eligibility checks are retained.
+- The runner uses the batch service path while retaining its legacy
+  sequential compatibility fallback for older service/test doubles.
+- Existing quote persistence is reused; no database schema changes
+  or migrations were introduced.
+
+### Benchmark results
+
+Yahoo Finance sequential versus batch benchmark, using 20 INDmoney
+tickers:
+
+| Method | Duration | Successful |
+|---|---:|---:|
+| Sequential single-security requests | 6.60 s | 20/20 |
+| Two batch downloads | 1.68 s | 20/20 |
+
+The batch run was approximately 74.5% faster in this measurement.
+Latest close values matched between the two methods, and timestamps
+were equivalent in UTC.
+
+Additional live validation:
+
+| Validation | Result |
+|---|---|
+| NSE standalone batch | 45/45 successful, 14.99 s |
+| Yahoo Finance batch | 43/43 successful, 7.56 s |
+| Controlled Zerodha Yahoo fallback | 5/5 successful, 1.42 s |
+| Live dashboard NSE quote refresh | 45/45 successful, 45 records written, 15.73 s |
+
+The controlled fallback test simulated NSE failures for five eligible
+Zerodha securities and verified Yahoo Finance fallback. The successful
+quotes were persisted through the normal storage path.
+
+These are benchmark and validation runs, not a concurrent load test.
+Provider timings may vary.
+
+### Tests and review
+
+- Added tests for NSE shared-session behaviour and batch execution.
+- Added Yahoo Finance batch parsing and validation tests.
+- Added service tests for mixed NSE/Yahoo routing, SGB fallback
+  exclusion and independent per-ticker failures.
+- Added quote batch runner tests for batch dispatch and result handling.
+- Full unittest suite: 286 tests passed in 7.488 seconds.
+- `git diff --check` passed.
+
+### Scope and follow-up
+
+The daily historical-price refresh was deliberately left unchanged.
+The optimization applies to the dashboard latest-quote refresh only.
+
+No database schema changes or migrations were made. The changes have
+not yet been committed or pushed.

@@ -1,6 +1,7 @@
 """NSE India provider for stocks, ETFs, and Sovereign Gold Bonds."""
 
 import re
+from contextlib import contextmanager
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -104,6 +105,47 @@ class NSEProvider:
 
     def __init__(self, cache_dir: str | Path = CACHE_DIR):
         self.cache_dir = Path(cache_dir)
+        self._batch_session_active = False
+        self._nse_context = None
+        self._nse_client = None
+
+    @contextmanager
+    def quote_batch_session(self):
+        """Reuse one lazily opened NSE client during a quote batch."""
+        if self._batch_session_active:
+            raise RuntimeError("Nested NSE quote batch sessions are not supported")
+
+        self._batch_session_active = True
+
+        try:
+            yield self
+        except BaseException as exc:
+            if self._nse_context is not None:
+                self._nse_context.__exit__(
+                    type(exc), exc, exc.__traceback__
+                )
+            raise
+        else:
+            if self._nse_context is not None:
+                self._nse_context.__exit__(None, None, None)
+        finally:
+            self._nse_context = None
+            self._nse_client = None
+            self._batch_session_active = False
+
+    def _get_quote_payload(self, symbol: str, series: str):
+        """Fetch a quote using the batch client when one is active."""
+        if not self._batch_session_active:
+            with NSE(download_folder=self.cache_dir) as nse:
+                return nse.quote(symbol, series=series)
+
+        if self._nse_client is None:
+            context = NSE(download_folder=self.cache_dir)
+            client = context.__enter__()
+            self._nse_context = context
+            self._nse_client = client
+
+        return self._nse_client.quote(symbol, series=series)
 
     def get_history(
         self,
@@ -187,8 +229,7 @@ class NSEProvider:
         try:
             self.cache_dir.mkdir(parents=True, exist_ok=True)
 
-            with NSE(download_folder=self.cache_dir) as nse:
-                payload = nse.quote(symbol, series=series)
+            payload = self._get_quote_payload(symbol, series)
         except Exception as exc:
             raise MarketDataError(
                 f"NSE quote request failed for {symbol} ({series})"

@@ -511,5 +511,131 @@ class StructuredRefreshResultTests(unittest.TestCase):
         self.storage.save_quote.assert_not_called()
 
 
+class YahooBatchServiceTests(unittest.TestCase):
+    def setUp(self):
+        self.storage = MagicMock()
+        self.yahoo = MagicMock()
+        self.nse = MagicMock()
+        self.service = MarketDataService(
+            storage=self.storage,
+            yahoo_provider=self.yahoo,
+            nse_provider=self.nse,
+            mfapi_provider=MagicMock(),
+        )
+
+    @staticmethod
+    def quote(price, currency):
+        return MarketQuote(
+            price=Decimal(price),
+            quote_time=datetime(2026, 10, 27, tzinfo=timezone.utc),
+            currency=currency,
+        )
+
+    def test_mixed_batch_uses_one_yahoo_batch_after_nse_attempt(self):
+        zerodha = {
+            "security_id": 1,
+            "account_name": "Zerodha",
+            "instrument_type": "STOCK",
+            "symbol": "RELIANCE.NS",
+            "broker_symbol": "RELIANCE",
+            "currency": "INR",
+        }
+        indmoney = {
+            "security_id": 2,
+            "account_name": "INDmoney",
+            "instrument_type": "STOCK",
+            "symbol": "AAPL",
+            "broker_symbol": "AAPL",
+            "currency": "USD",
+        }
+
+        nse_quote = self.quote("1400", "INR")
+        yahoo_quotes = {
+            "RELIANCE.NS": self.quote("1410", "INR"),
+            "AAPL": self.quote("250", "USD"),
+        }
+        self.nse.get_latest_quote.return_value = nse_quote
+        self.nse.get_latest_quote.side_effect = MarketDataError(
+            "NSE temporarily unavailable"
+        )
+        self.yahoo.get_latest_quotes.return_value = yahoo_quotes
+        self.storage.save_quote.return_value = True
+
+        results = self.service.refresh_quote_batch_results(
+            [zerodha, indmoney]
+        )
+
+        self.assertEqual(len(results), 2)
+        self.assertTrue(all(r.status == "success" for r in results))
+        self.yahoo.get_latest_quotes.assert_called_once_with({
+            "RELIANCE.NS": "INR",
+            "AAPL": "USD",
+        })
+        self.yahoo.get_latest_quote.assert_not_called()
+        self.assertEqual(self.storage.save_quote.call_count, 2)
+        self.assertEqual(results[0].provider, "Yahoo Finance")
+        self.assertIn(
+            "NSE temporarily unavailable",
+            results[0].fallback_reason,
+        )
+        self.assertEqual(results[1].provider, "Yahoo Finance")
+
+    def test_sgb_nse_failure_never_enters_yahoo_batch(self):
+        sgb = {
+            "security_id": 10,
+            "account_name": "Zerodha",
+            "instrument_type": "STOCK",
+            "symbol": "SGBFEB32IV",
+            "broker_symbol": "SGBFEB32IV",
+            "currency": "INR",
+        }
+        self.nse.get_latest_quote.side_effect = MarketDataError(
+            "NSE unavailable"
+        )
+
+        results = self.service.refresh_quote_batch_results([sgb])
+
+        self.assertEqual(results[0].status, "failed")
+        self.assertIn("fallback is not supported", results[0].error)
+        self.yahoo.get_latest_quotes.assert_not_called()
+        self.storage.save_quote.assert_not_called()
+
+    def test_one_failed_yahoo_ticker_does_not_fail_another(self):
+        first = {
+            "security_id": 21,
+            "account_name": "INDmoney",
+            "instrument_type": "STOCK",
+            "symbol": "AAPL",
+            "broker_symbol": "AAPL",
+            "currency": "USD",
+        }
+        second = {
+            "security_id": 22,
+            "account_name": "INDmoney",
+            "instrument_type": "STOCK",
+            "symbol": "MSFT",
+            "broker_symbol": "MSFT",
+            "currency": "USD",
+        }
+        good_quote = self.quote("500", "USD")
+        self.yahoo.get_latest_quotes.return_value = {
+            "AAPL": good_quote,
+            "MSFT": MarketDataError("Ticker unavailable"),
+        }
+        self.storage.save_quote.return_value = True
+
+        results = self.service.refresh_quote_batch_results(
+            [first, second]
+        )
+
+        self.assertEqual(results[0].status, "success")
+        self.assertEqual(results[1].status, "failed")
+        self.assertIn("Ticker unavailable", results[1].error)
+        self.storage.save_quote.assert_called_once_with(
+            21, good_quote, "Yahoo Finance"
+        )
+
+
+
 if __name__ == "__main__":
     unittest.main()

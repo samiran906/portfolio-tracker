@@ -317,5 +317,84 @@ class NSEQuoteTests(unittest.TestCase):
             )
 
 
+class NSEQuoteBatchSessionTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp_dir.cleanup)
+        self.provider = NSEProvider(cache_dir=self.temp_dir.name)
+
+    @staticmethod
+    def quote_payload():
+        return {
+            "orderBook": {"lastPrice": "2500.75"},
+            "metaData": {
+                "open": "2480.00",
+                "dayHigh": "2510.00",
+                "dayLow": "2475.00",
+                "previousClose": "2490.00",
+            },
+            "lastUpdateTime": "09-Nov-2026 15:30:00",
+        }
+
+    @patch("market_data.providers.nse_provider.NSE")
+    def test_batch_session_reuses_one_client_for_multiple_quotes(
+        self, nse_factory
+    ):
+        client = MagicMock()
+        nse_factory.return_value.__enter__.return_value = client
+        client.quote.return_value = self.quote_payload()
+
+        with self.provider.quote_batch_session():
+            self.provider.get_latest_quote("RELIANCE", currency="INR")
+            self.provider.get_latest_quote("TCS", currency="INR")
+
+        nse_factory.assert_called_once_with(
+            download_folder=self.provider.cache_dir
+        )
+        nse_factory.return_value.__enter__.assert_called_once_with()
+        self.assertEqual(client.quote.call_count, 2)
+        nse_factory.return_value.__exit__.assert_called_once_with(
+            None, None, None
+        )
+        self.assertFalse(self.provider._batch_session_active)
+        self.assertIsNone(self.provider._nse_client)
+        self.assertIsNone(self.provider._nse_context)
+
+    @patch("market_data.providers.nse_provider.NSE")
+    def test_batch_session_closes_and_resets_after_quote_failure(
+        self, nse_factory
+    ):
+        client = MagicMock()
+        nse_factory.return_value.__enter__.return_value = client
+        client.quote.side_effect = RuntimeError("simulated NSE failure")
+
+        with self.assertRaises(MarketDataError):
+            with self.provider.quote_batch_session():
+                self.provider.get_latest_quote("RELIANCE", currency="INR")
+
+        nse_factory.return_value.__exit__.assert_called_once()
+        self.assertFalse(self.provider._batch_session_active)
+        self.assertIsNone(self.provider._nse_client)
+        self.assertIsNone(self.provider._nse_context)
+
+    @patch("market_data.providers.nse_provider.NSE")
+    def test_quote_outside_batch_session_uses_normal_context(
+        self, nse_factory
+    ):
+        client = MagicMock()
+        nse_factory.return_value.__enter__.return_value = client
+        client.quote.return_value = self.quote_payload()
+
+        self.provider.get_latest_quote("RELIANCE", currency="INR")
+
+        nse_factory.assert_called_once_with(
+            download_folder=self.provider.cache_dir
+        )
+        nse_factory.return_value.__enter__.assert_called_once_with()
+        nse_factory.return_value.__exit__.assert_called_once_with(
+            None, None, None
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

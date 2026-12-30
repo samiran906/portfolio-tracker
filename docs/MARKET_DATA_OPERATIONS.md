@@ -112,3 +112,93 @@ The provider makes at most three attempts, with 1-second and 2-second
 delays between attempts. Other HTTP errors are not retried. Persistent
 failures are returned as market-data errors and remain visible to the
 batch report.
+
+## Batched dashboard quote refresh — 30 December 2026
+
+The dashboard quote-refresh worker uses provider-level batching to reduce
+the number of external requests and avoid unnecessary per-security delays.
+This applies to the dashboard's latest-quote refresh, not the daily
+historical-price refresh.
+
+### Provider routing
+
+- **Zerodha:** NSE is the primary provider.
+- **INDmoney:** Yahoo Finance is the primary provider.
+- **Zerodha fallback:** If an eligible NSE quote request fails, the
+  security is queued for Yahoo Finance fallback.
+- **SGB Series GB:** NSE only. These securities are not sent to Yahoo
+  Finance when NSE fails.
+- **Mutual funds:** Excluded from this stock/ETF dashboard quote batch.
+  Mutual-fund NAV history and refresh remain in the separate historical
+  market-data workflow.
+
+Successful NSE quotes are saved independently. Eligible Yahoo Finance
+requests, including INDmoney primary requests and Zerodha fallback
+requests, are collected and processed together. A failure for one Yahoo
+ticker does not prevent other ticker results from being saved.
+
+### NSE batching
+
+The NSE batch uses a shared provider session/client rather than opening
+a fresh client for every security. The explicit one-second delay between
+NSE requests was removed; request pacing is delegated to the NSE
+library's built-in rate limiter.
+
+The normal single-security provider path remains available and continues
+to use its own provider context.
+
+### Yahoo Finance batching
+
+Yahoo Finance batch retrieval uses two downloads for the collected
+ticker set:
+
+1. One-minute candles (`period="1d"`, `interval="1m"`) provide the
+   latest available close as LTP and its timestamp.
+2. Daily candles (`period="5d"`, `interval="1d"`) provide the current
+   trading day's open, high and low, together with the previous
+   completed trading day's close.
+
+The current daily candle is checked against the latest intraday trading
+date. A daily candle from a different date is not presented as today's
+OHLC data.
+
+The existing single-security Yahoo Finance quote method remains
+available for callers outside the batch workflow.
+
+### Eligibility and persistence
+
+The batch retains existing security eligibility, account-association
+and market-session checks. Quote timestamps and provider-specific
+success/failure results are retained. Successful quotes are persisted
+through the existing quote storage path.
+
+No database schema or migration changes are required.
+
+### Validation and benchmark results
+
+The following measurements were recorded during the 30 December 2026
+optimization:
+
+- NSE standalone batch: 45 of 45 securities succeeded using one shared
+  client in 14.99 seconds.
+- Yahoo Finance standalone benchmark: 20 INDmoney tickers took 6.60
+  seconds using sequential single-security requests, compared with
+  1.68 seconds using batch downloads. All 20 succeeded and latest
+  close values matched.
+- Live Yahoo Finance batch benchmark: 43 of 43 eligible Yahoo tickers
+  succeeded in 7.56 seconds using two Yahoo requests.
+- Controlled Zerodha fallback validation: 5 of 5 eligible securities
+  succeeded through Yahoo Finance after simulated NSE failures.
+- A live dashboard quote refresh completed with 45 of 45 NSE securities
+  successful, 45 records written and a job duration of 15.73 seconds.
+
+These are individual benchmark and validation runs, not a load test.
+Results depend on provider response times and market conditions.
+
+The full automated test suite passed with 286 tests.
+
+### Scope boundary
+
+The daily historical-price refresh (`market_data/batch.py` and
+`market_data/batch_cli.py`) was not changed. It remains a separate
+background workflow.

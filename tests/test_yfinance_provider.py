@@ -231,5 +231,136 @@ class YahooQuoteTests(unittest.TestCase):
         self.assertIsNone(quote.previous_close)
 
 
+class YahooBatchQuoteTests(unittest.TestCase):
+    @patch("market_data.providers.yfinance_provider.yf.download")
+    def test_batch_uses_two_downloads_and_builds_all_quote_fields(
+        self, download
+    ):
+        intraday_index = pd.DatetimeIndex(
+            ["2026-10-26 10:36:00"],
+            tz="America/New_York",
+        )
+        daily_index = pd.to_datetime(
+            ["2026-10-23", "2026-10-26"]
+        )
+
+        intraday_aapl = pd.DataFrame(
+            {"Open": [199.0], "High": [201.0],
+             "Low": [198.5], "Close": [200.25]},
+            index=intraday_index,
+        )
+        intraday_msft = pd.DataFrame(
+            {"Open": [510.0], "High": [512.0],
+             "Low": [509.0], "Close": [511.50]},
+            index=intraday_index,
+        )
+        daily_aapl = pd.DataFrame(
+            {"Open": [195.0, 199.0], "High": [198.0, 202.0],
+             "Low": [194.0, 197.0], "Close": [198.5, 200.25]},
+            index=daily_index,
+        )
+        daily_msft = pd.DataFrame(
+            {"Open": [505.0, 510.0], "High": [508.0, 513.0],
+             "Low": [503.0, 508.0], "Close": [508.0, 511.50]},
+            index=daily_index,
+        )
+
+        download.side_effect = [
+            pd.concat(
+                {"AAPL": intraday_aapl, "MSFT": intraday_msft},
+                axis=1,
+            ),
+            pd.concat(
+                {"AAPL": daily_aapl, "MSFT": daily_msft},
+                axis=1,
+            ),
+        ]
+
+        result = YahooFinanceProvider().get_latest_quotes(
+            {"AAPL": "USD", "MSFT": "USD"}
+        )
+
+        self.assertEqual(download.call_count, 2)
+        self.assertEqual(set(result), {"AAPL", "MSFT"})
+
+        aapl = result["AAPL"]
+        self.assertIsInstance(aapl, MarketQuote)
+        self.assertEqual(aapl.price, Decimal("200.25"))
+        self.assertEqual(aapl.open, Decimal("199.0"))
+        self.assertEqual(aapl.high, Decimal("202.0"))
+        self.assertEqual(aapl.low, Decimal("197.0"))
+        self.assertEqual(aapl.previous_close, Decimal("198.5"))
+        self.assertEqual(aapl.currency, "USD")
+        self.assertEqual(
+            aapl.quote_time,
+            datetime(2026, 10, 26, 14, 36, tzinfo=timezone.utc),
+        )
+
+        self.assertIsInstance(result["MSFT"], MarketQuote)
+        self.assertEqual(result["MSFT"].price, Decimal("511.5"))
+
+        self.assertEqual(download.call_args_list[0].kwargs["interval"], "1m")
+        self.assertEqual(download.call_args_list[0].kwargs["period"], "1d")
+        self.assertEqual(download.call_args_list[1].kwargs["interval"], "1d")
+        self.assertEqual(download.call_args_list[1].kwargs["period"], "5d")
+
+    @patch("market_data.providers.yfinance_provider.yf.download")
+    def test_missing_ticker_does_not_fail_other_ticker(self, download):
+        intraday_index = pd.DatetimeIndex(
+            ["2026-10-26 10:36:00"],
+            tz="America/New_York",
+        )
+        daily_index = pd.to_datetime(["2026-10-23", "2026-10-26"])
+
+        intraday = pd.concat({
+            "AAPL": pd.DataFrame(
+                {"Close": [200.25]}, index=intraday_index
+            )
+        }, axis=1)
+        daily = pd.concat({
+            "AAPL": pd.DataFrame(
+                {"Open": [195.0, 199.0], "High": [198.0, 202.0],
+                 "Low": [194.0, 197.0], "Close": [198.5, 200.25]},
+                index=daily_index,
+            )
+        }, axis=1)
+        download.side_effect = [intraday, daily]
+
+        result = YahooFinanceProvider().get_latest_quotes(
+            {"AAPL": "USD", "MISSING": "USD"}
+        )
+
+        self.assertIsInstance(result["AAPL"], MarketQuote)
+        self.assertIsInstance(result["MISSING"], MarketDataError)
+        self.assertEqual(download.call_count, 2)
+
+    @patch("market_data.providers.yfinance_provider.yf.download")
+    def test_rejects_daily_candle_from_different_date(self, download):
+        intraday = pd.concat({
+            "AAPL": pd.DataFrame(
+                {"Close": [200.25]},
+                index=pd.DatetimeIndex(
+                    ["2026-10-26 10:36:00"],
+                    tz="America/New_York",
+                ),
+            )
+        }, axis=1)
+        daily = pd.concat({
+            "AAPL": pd.DataFrame(
+                {"Open": [195.0], "High": [198.0],
+                 "Low": [194.0], "Close": [198.5]},
+                index=pd.to_datetime(["2026-10-23"]),
+            )
+        }, axis=1)
+        download.side_effect = [intraday, daily]
+
+        result = YahooFinanceProvider().get_latest_quotes(
+            {"AAPL": "USD"}
+        )
+
+        self.assertIsInstance(result["AAPL"], MarketDataError)
+        self.assertIn("Today's daily candle", str(result["AAPL"]))
+
+
 if __name__ == "__main__":
     unittest.main()

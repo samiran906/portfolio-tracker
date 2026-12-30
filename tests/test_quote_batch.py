@@ -2,7 +2,7 @@
 
 import unittest
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from market_data.quote_batch import QuoteBatchRunner
 
@@ -235,6 +235,81 @@ class QuoteBatchRunnerTests(unittest.TestCase):
     def test_negative_delay_is_rejected(self):
         with self.assertRaises(ValueError):
             QuoteBatchRunner(self.service, delay_seconds=-1)
+
+
+    def test_nse_batch_session_is_entered_and_exited_once(self):
+        session = MagicMock()
+        self.service.nse.quote_batch_session.return_value = session
+        self.service.refresh_quote_result.return_value = self.result()
+
+        report = self.runner.execute([
+            self.security(1),
+            self.security(2),
+        ])
+
+        self.assertEqual(report["attempted"], 2)
+        self.service.nse.quote_batch_session.assert_called_once_with()
+        session.__enter__.assert_called_once_with()
+        session.__exit__.assert_called_once_with(None, None, None)
+
+    @patch("market_data.quote_batch.time.sleep")
+    def test_nse_only_batch_does_not_use_extra_sleep(self, sleep):
+        runner = QuoteBatchRunner(
+            self.service,
+            delay_seconds=1,
+            market_sessions=self.market_sessions,
+        )
+        self.service.refresh_quote_result.return_value = self.result()
+
+        report = runner.execute([
+            self.security(1),
+            self.security(2),
+            self.security(3),
+        ])
+
+        self.assertEqual(report["attempted"], 3)
+        sleep.assert_not_called()
+
+    @patch("market_data.quote_batch.time.sleep")
+    def test_yahoo_batch_retains_existing_pacing(self, sleep):
+        runner = QuoteBatchRunner(
+            self.service,
+            delay_seconds=1,
+            market_sessions=self.market_sessions,
+        )
+        self.service.refresh_quote_result.return_value = self.result()
+
+        report = runner.execute([
+            self.security(1, account_name="INDmoney"),
+            self.security(2, account_name="INDmoney"),
+            self.security(3, account_name="INDmoney"),
+        ])
+
+        self.assertEqual(report["attempted"], 3)
+        self.assertEqual(sleep.call_count, 2)
+        sleep.assert_called_with(1)
+
+    @patch("market_data.quote_batch.time.sleep")
+    def test_mixed_batch_only_paces_yahoo_after_first_eligible_security(
+        self, sleep
+    ):
+        runner = QuoteBatchRunner(
+            self.service,
+            delay_seconds=1,
+            market_sessions=self.market_sessions,
+        )
+        self.service.refresh_quote_result.return_value = self.result()
+
+        report = runner.execute([
+            self.security(1, account_name="Zerodha"),
+            self.security(2, account_name="INDmoney"),
+            self.security(3, account_name="Zerodha"),
+            self.security(4, account_name="INDmoney"),
+        ])
+
+        self.assertEqual(report["attempted"], 4)
+        self.assertEqual(sleep.call_count, 2)
+        sleep.assert_called_with(1)
 
 
 if __name__ == "__main__":

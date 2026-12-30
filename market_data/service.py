@@ -308,6 +308,165 @@ class MarketDataService:
                 f"NSE failed: {nse_error}; Yahoo Finance fallback failed: {exc}"
             ) from exc
 
+    def refresh_quote_batch_results(
+        self, securities: list[dict]
+    ) -> list[RefreshResult]:
+        """Refresh a mixed batch using NSE first and one shared Yahoo batch."""
+        results = {}
+        yahoo_pending = {}
+        yahoo_currencies = {}
+
+        def save_result(security_id, quote, provider, fallback_reason=None):
+            try:
+                saved = self.storage.save_quote(
+                    security_id, quote, provider
+                )
+                results[security_id] = RefreshResult(
+                    security_id=security_id,
+                    operation="quote",
+                    status="success" if saved else "unchanged",
+                    records_written=1 if saved else 0,
+                    provider=provider,
+                    fallback_reason=fallback_reason,
+                )
+            except Exception as exc:
+                results[security_id] = RefreshResult(
+                    security_id=security_id,
+                    operation="quote",
+                    status="failed",
+                    error=str(exc),
+                    provider=provider,
+                    fallback_reason=fallback_reason,
+                )
+
+        for security in securities:
+            security_id = _safe_security_id(security)
+            if security_id <= 0:
+                results[security_id] = RefreshResult(
+                    security_id=security_id,
+                    operation="quote",
+                    status="failed",
+                    error="security_id must be positive",
+                )
+                continue
+
+            try:
+                route = self._provider_route(security)
+
+                if route["provider"] == "Yahoo Finance":
+                    ticker = route["yahoo_symbol"]
+                    currency = route["currency"]
+                    yahoo_pending.setdefault(ticker, []).append(
+                        (security_id, None)
+                    )
+                    yahoo_currencies[ticker] = currency
+                    continue
+
+                if route["provider"] != "NSE":
+                    results[security_id] = RefreshResult(
+                        security_id=security_id,
+                        operation="quote",
+                        status="failed",
+                        error=(
+                            "Batch quote refresh supports only "
+                            "NSE and Yahoo Finance securities"
+                        ),
+                    )
+                    continue
+
+                try:
+                    quote = self.nse.get_latest_quote(
+                        route["nse_symbol"],
+                        currency=route["currency"],
+                        series=route["series"],
+                    )
+                except Exception as nse_exc:
+                    if route["series"] == "GB":
+                        results[security_id] = RefreshResult(
+                            security_id=security_id,
+                            operation="quote",
+                            status="failed",
+                            error=(
+                                f"NSE quote failed for SGB "
+                                f"{route['nse_symbol']}; "
+                                "Yahoo Finance fallback is not supported"
+                            ),
+                        )
+                        continue
+
+                    ticker = route["yahoo_symbol"]
+                    yahoo_pending.setdefault(ticker, []).append(
+                        (security_id, str(nse_exc))
+                    )
+                    yahoo_currencies[ticker] = route["currency"]
+                    continue
+
+                save_result(security_id, quote, "NSE")
+
+            except Exception as exc:
+                results[security_id] = RefreshResult(
+                    security_id=security_id,
+                    operation="quote",
+                    status="failed",
+                    error=str(exc),
+                )
+
+        if yahoo_pending:
+            try:
+                quotes = self.yahoo.get_latest_quotes(yahoo_currencies)
+            except Exception as exc:
+                quotes = {
+                    ticker: MarketDataError(
+                        f"Yahoo Finance batch request failed: {exc}"
+                    )
+                    for ticker in yahoo_currencies
+                }
+
+            for ticker, security_entries in yahoo_pending.items():
+                quote_or_error = quotes.get(
+                    ticker,
+                    MarketDataError(
+                        f"Yahoo Finance returned no result for {ticker}"
+                    ),
+                )
+
+                for security_id, fallback_reason in security_entries:
+                    if isinstance(quote_or_error, Exception):
+                        error = str(quote_or_error)
+                        if fallback_reason:
+                            error = (
+                                f"NSE failed: {fallback_reason}; "
+                                f"Yahoo Finance fallback failed: {error}"
+                            )
+                        results[security_id] = RefreshResult(
+                            security_id=security_id,
+                            operation="quote",
+                            status="failed",
+                            error=error,
+                            provider="Yahoo Finance",
+                            fallback_reason=fallback_reason,
+                        )
+                    else:
+                        save_result(
+                            security_id,
+                            quote_or_error,
+                            "Yahoo Finance",
+                            fallback_reason,
+                        )
+
+        return [
+            results.get(
+                _safe_security_id(security),
+                RefreshResult(
+                    security_id=_safe_security_id(security),
+                    operation="quote",
+                    status="failed",
+                    error="No batch result was produced",
+                ),
+            )
+            for security in securities
+        ]
+
     def refresh_quote_result(self, security: dict) -> RefreshResult:
         """Refresh a quote without overwriting stored data on provider failure."""
         security_id = _safe_security_id(security)
