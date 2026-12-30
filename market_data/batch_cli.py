@@ -195,10 +195,16 @@ def run_optional_fx_refresh(include_fx, security_id):
     run_fx_refresh()
 
 
-def describe_provider(service, security):
+def describe_provider(service, security, reason=None):
     try:
         route = service._provider_route(security)
         provider = route["provider"]
+
+        if (
+            provider == "MFapi"
+            and reason == "incremental_refresh"
+        ):
+            return "AMFI (bulk historical + latest NAV)"
 
         if provider == "NSE":
             return "NSE (Yahoo Finance fallback)"
@@ -227,7 +233,7 @@ BATCH HISTORY REFRESH PLAN")
             f"{security['symbol']}"
         )
         print(
-            f"  Provider: {describe_provider(service, security)}"
+            f"  Provider: {describe_provider(service, security, item.reason)}"
         )
         print(
             f"  Dates: {item.start_date} to {item.end_date} | "

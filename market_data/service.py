@@ -7,6 +7,7 @@ from typing import Literal
 
 from market_data.errors import MarketDataError
 from market_data.models import MarketQuote
+from market_data.providers.amfi_provider import AMFIProvider
 from market_data.providers.mfapi_provider import MFapiProvider
 from market_data.providers.nse_provider import NSEProvider
 from market_data.providers.yfinance_provider import YahooFinanceProvider
@@ -47,11 +48,13 @@ class MarketDataService:
         yahoo_provider=None,
         mfapi_provider=None,
         nse_provider=None,
+        amfi_provider=None,
     ):
         self.storage = storage
         self.yahoo = yahoo_provider or YahooFinanceProvider()
         self.mfapi = mfapi_provider or MFapiProvider()
         self.nse = nse_provider or NSEProvider()
+        self.amfi = amfi_provider or AMFIProvider()
 
     @staticmethod
     def _account_name(security: dict) -> str:
@@ -195,6 +198,129 @@ class MarketDataService:
             raise MarketDataError(
                 f"NSE failed: {nse_error}; Yahoo Finance fallback failed: {exc}"
             ) from exc
+
+    def refresh_amfi_mutual_fund_batch(self, plans):
+        """Bulk-refresh incremental Paytm Money mutual-fund NAV history.
+
+        Historical NAVs and the latest NAV snapshot are downloaded in bulk.
+        Each security is then filtered to its own planned date range and saved
+        independently, so one storage failure does not stop other securities.
+        """
+        results = {}
+        scheme_to_plan = {}
+
+        for item in plans:
+            security_id = int(item.security_id)
+
+            try:
+                route = self._provider_route(item.security)
+                if route["provider"] != "MFapi":
+                    raise ValueError(
+                        "AMFI batch refresh only supports Paytm Money "
+                        "mutual funds"
+                    )
+
+                scheme_code = route["scheme_code"]
+                if scheme_code in scheme_to_plan:
+                    raise ValueError(
+                        f"Duplicate AMFI scheme code in batch: {scheme_code}"
+                    )
+
+                scheme_to_plan[scheme_code] = item
+
+            except Exception as exc:
+                results[security_id] = RefreshResult(
+                    security_id=security_id,
+                    operation="history",
+                    status="failed",
+                    provider="AMFI",
+                    error=str(exc),
+                )
+
+        if not scheme_to_plan:
+            return results
+
+        start_date = min(
+            item.start_date for item in scheme_to_plan.values()
+        )
+        end_date = max(
+            item.end_date for item in scheme_to_plan.values()
+        )
+        scheme_codes = list(scheme_to_plan)
+
+        try:
+            historical = self.amfi.get_history(
+                scheme_codes,
+                start_date,
+                end_date,
+            )
+            latest = self.amfi.get_latest_navs(scheme_codes)
+
+        except Exception as exc:
+            error = f"AMFI bulk refresh failed: {exc}"
+            logger.warning(error)
+
+            for item in scheme_to_plan.values():
+                results[item.security_id] = RefreshResult(
+                    security_id=item.security_id,
+                    operation="history",
+                    status="failed",
+                    provider="AMFI",
+                    error=error,
+                )
+
+            return results
+
+        for scheme_code, item in scheme_to_plan.items():
+            security_id = int(item.security_id)
+
+            try:
+                by_date = {}
+
+                for bar in historical.get(scheme_code, []):
+                    if item.start_date <= bar.price_date <= item.end_date:
+                        by_date[bar.price_date] = bar
+
+                latest_bar = latest.get(scheme_code)
+                if (
+                    latest_bar is not None
+                    and item.start_date
+                    <= latest_bar.price_date
+                    <= item.end_date
+                ):
+                    # Prefer the latest snapshot if both feeds contain
+                    # the same NAV date.
+                    by_date[latest_bar.price_date] = latest_bar
+
+                bars = [by_date[day] for day in sorted(by_date)]
+                count = (
+                    self.storage.save_history(security_id, bars)
+                    if bars else 0
+                )
+
+                results[security_id] = RefreshResult(
+                    security_id=security_id,
+                    operation="history",
+                    status="success" if count else "no_data",
+                    records_written=count,
+                    provider="AMFI",
+                )
+
+            except Exception as exc:
+                logger.warning(
+                    "AMFI history save failed for security_id=%s: %s",
+                    security_id,
+                    exc,
+                )
+                results[security_id] = RefreshResult(
+                    security_id=security_id,
+                    operation="history",
+                    status="failed",
+                    provider="AMFI",
+                    error=str(exc),
+                )
+
+        return results
 
     def refresh_history(
         self,

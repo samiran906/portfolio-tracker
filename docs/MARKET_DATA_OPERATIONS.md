@@ -199,6 +199,99 @@ The full automated test suite passed with 286 tests.
 
 ### Scope boundary
 
-The daily historical-price refresh (`market_data/batch.py` and
-`market_data/batch_cli.py`) was not changed. It remains a separate
-background workflow.
+The dashboard quote-refresh workflow remains separate from the daily
+historical-price refresh. Mutual-fund NAV history is handled by the
+historical market-data batch workflow documented below.
+
+## AMFI mutual-fund NAV integration — 30 December 2026
+
+AMFI is the primary provider for routine incremental mutual-fund NAV
+history updates for eligible Paytm Money mutual funds. MFapi remains
+the provider for initial historical backfills when a new mutual fund
+has no existing price history.
+
+### Provider routing
+
+- **New mutual fund with no price history:** MFapi performs the initial
+  ten-calendar-year historical backfill.
+- **Existing Paytm Money mutual funds:** AMFI provides incremental
+  historical NAV updates and the latest available NAV.
+- **Stocks and ETFs:** Existing provider routing is unchanged.
+- **FX:** Existing FX refresh workflow is unchanged.
+
+### AMFI data sources and parsing
+
+- Latest NAV report: `https://portal.amfiindia.com/spages/NAVAll.txt`
+- Historical NAV report:
+  `https://portal.amfiindia.com/DownloadNAVHistoryReport_Po.aspx`
+
+The latest report is downloaded once per batch. Historical NAV requests
+are grouped into windows of up to 90 calendar days.
+
+Both reports use semicolon-separated records. NAV is read from column
+7 and the NAV date from column 8 (one-based numbering). Records are
+matched by scheme code. Invalid, malformed and unrequested records
+are ignored.
+
+Historical and latest results are merged by NAV date. The latest report
+takes precedence when both sources contain the same date. Results are
+restricted to each security's requested date range.
+
+### Reliability and persistence
+
+AMFI downloads use up to three attempts, with retry delays of one and
+two seconds. HTTP 429, 500, 502, 503 and 504 responses are retryable.
+
+AMFI data is fetched for the eligible mutual-fund group together.
+History is saved independently for each security, so a storage failure
+for one security does not prevent the others from being processed.
+
+Existing history storage/upsert behaviour is retained. No database
+schema migration is required.
+
+### Daily schedule
+
+The systemd timer runs daily at 06:30 India Standard Time:
+
+- `OnCalendar=*-*-* 06:30:00 Asia/Kolkata`
+- `Persistent=true`
+- `AccuracySec=1m`
+- `Unit=portfolio_market_data.service`
+
+The service remains a oneshot job with `Restart=no`. Retry handling
+for AMFI requests is bounded within the application.
+
+Execute the batch manually with:
+
+```bash
+python -m market_data.batch_cli --include-fx
+Inspect the plan without executing the refresh:
+
+    python -m market_data.batch_cli --include-fx
+
+The absence of --execute means this is a dry run. No provider requests
+or database writes are performed.
+
+Check the scheduled job and recent execution logs:
+
+    systemctl list-timers portfolio_market_data.timer
+    systemctl status portfolio_market_data.service
+    journalctl -u portfolio_market_data.service -n 200 --no-pager
+
+### Validation — 30 December 2026
+
+- AMFI provider tests: 10 passed.
+- Full automated test suite: 301 passed.
+- Dry-run batch plan: 88 planned, zero skipped.
+- All 19 eligible Paytm Money mutual funds were routed through AMFI.
+- Production batch: 88 succeeded, zero no-data, zero failed and zero skipped.
+- Total price records written: 370.
+- AMFI NAV records written: 118 across 19 mutual funds.
+- FX refresh completed successfully.
+
+Live endpoint checks confirmed that scheme codes 119539 and 120503
+were present in both AMFI reports. Their latest NAVs were 48.5108 and
+118.4558 respectively, dated 29 December 2026.
+
+These are validation results from the recorded run, not guarantees
+of future provider availability or batch duration.

@@ -184,11 +184,80 @@ class MarketDataBatchRunner:
         self.market_data_service = market_data_service
         self.delay_seconds = delay_seconds
 
-    def execute(self, plan: BatchPlan) -> BatchExecutionReport:
-        """Execute every planned refresh without stopping on individual errors."""
-        results = []
+    @staticmethod
+    def _uses_amfi_batch(item) -> bool:
+        """Identify existing Paytm Money mutual funds eligible for AMFI."""
+        security = item.security
+        return (
+            item.reason == "incremental_refresh"
+            and str(security.get("account_name") or "").strip().casefold()
+            == "paytm money"
+            and str(security.get("instrument_type") or "").strip().upper()
+            == "MUTUAL_FUND"
+        )
 
-        for index, item in enumerate(plan.planned):
+    @staticmethod
+    def _security_result(item, refresh) -> BatchSecurityResult:
+        return BatchSecurityResult(
+            security_id=item.security_id,
+            start_date=item.start_date,
+            end_date=item.end_date,
+            reason=item.reason,
+            status=refresh.status,
+            records_written=refresh.records_written,
+            provider=refresh.provider,
+            fallback_reason=refresh.fallback_reason,
+            error=refresh.error,
+        )
+
+    def execute(self, plan: BatchPlan) -> BatchExecutionReport:
+        """Execute refreshes, grouping incremental Paytm MFs through AMFI."""
+        results_by_id = {}
+        amfi_items = [
+            item for item in plan.planned
+            if self._uses_amfi_batch(item)
+        ]
+
+        if amfi_items:
+            try:
+                amfi_results = (
+                    self.market_data_service.refresh_amfi_mutual_fund_batch(
+                        amfi_items
+                    )
+                )
+            except Exception as exc:
+                amfi_results = {
+                    item.security_id: type("FailedRefresh", (), {
+                        "status": "failed",
+                        "records_written": 0,
+                        "provider": "AMFI",
+                        "fallback_reason": None,
+                        "error": str(exc),
+                    })()
+                    for item in amfi_items
+                }
+
+            for item in amfi_items:
+                refresh = amfi_results.get(item.security_id)
+                if refresh is None:
+                    refresh = type("FailedRefresh", (), {
+                        "status": "failed",
+                        "records_written": 0,
+                        "provider": "AMFI",
+                        "fallback_reason": None,
+                        "error": "AMFI batch returned no result for security",
+                    })()
+
+                results_by_id[item.security_id] = self._security_result(
+                    item, refresh
+                )
+
+        standard_items = [
+            item for item in plan.planned
+            if not self._uses_amfi_batch(item)
+        ]
+
+        for index, item in enumerate(standard_items):
             if index > 0 and self.delay_seconds:
                 time.sleep(self.delay_seconds)
 
@@ -198,18 +267,7 @@ class MarketDataBatchRunner:
                     item.start_date,
                     item.end_date,
                 )
-
-                result = BatchSecurityResult(
-                    security_id=item.security_id,
-                    start_date=item.start_date,
-                    end_date=item.end_date,
-                    reason=item.reason,
-                    status=refresh.status,
-                    records_written=refresh.records_written,
-                    provider=refresh.provider,
-                    fallback_reason=refresh.fallback_reason,
-                    error=refresh.error,
-                )
+                result = self._security_result(item, refresh)
 
             except Exception as exc:
                 result = BatchSecurityResult(
@@ -221,9 +279,12 @@ class MarketDataBatchRunner:
                     error=str(exc),
                 )
 
-            results.append(result)
+            results_by_id[item.security_id] = result
 
         return BatchExecutionReport(
-            results=results,
+            results=[
+                results_by_id[item.security_id]
+                for item in plan.planned
+            ],
             skipped=plan.skipped,
         )

@@ -271,5 +271,135 @@ class MarketDataBatchRunnerTests(unittest.TestCase):
         self.service.refresh_history_result.assert_not_called()
 
 
+class AMFIBatchRoutingTests(unittest.TestCase):
+    def setUp(self):
+        from market_data.batch import MarketDataBatchRunner
+        self.service = MagicMock()
+        self.runner = MarketDataBatchRunner(self.service)
+
+    @staticmethod
+    def item(security_id, account, instrument, reason):
+        from market_data.batch import HistoryRefreshPlan
+        return HistoryRefreshPlan(
+            security_id=security_id,
+            security={
+                "security_id": security_id,
+                "account_name": account,
+                "instrument_type": instrument,
+                "symbol": str(100000 + security_id),
+            },
+            start_date=date(2026, 12, 24),
+            end_date=date(2026, 12, 30),
+            reason=reason,
+        )
+
+    @staticmethod
+    def result(status="success", provider="AMFI", records=3, error=None):
+        return SimpleNamespace(
+            status=status,
+            provider=provider,
+            records_written=records,
+            fallback_reason=None,
+            error=error,
+        )
+
+    def test_incremental_paytm_funds_use_one_amfi_batch(self):
+        from market_data.batch import BatchPlan
+
+        items = [
+            self.item(i, "Paytm Money", "MUTUAL_FUND", "incremental_refresh")
+            for i in (1, 2, 3)
+        ]
+        self.service.refresh_amfi_mutual_fund_batch.return_value = {
+            item.security_id: self.result(records=item.security_id)
+            for item in items
+        }
+
+        report = self.runner.execute(BatchPlan(planned=items, skipped=[]))
+
+        self.service.refresh_amfi_mutual_fund_batch.assert_called_once_with(items)
+        self.service.refresh_history_result.assert_not_called()
+        self.assertEqual(report.succeeded, 3)
+        self.assertEqual(report.records_written, 6)
+        self.assertEqual(
+            [item.provider for item in report.results],
+            ["AMFI", "AMFI", "AMFI"],
+        )
+
+    def test_initial_paytm_fund_backfill_stays_on_standard_path(self):
+        from market_data.batch import BatchPlan
+
+        item = self.item(
+            1, "Paytm Money", "MUTUAL_FUND", "initial_load_default_period"
+        )
+        self.service.refresh_history_result.return_value = self.result(
+            provider="MFapi", records=10
+        )
+
+        report = self.runner.execute(BatchPlan(planned=[item], skipped=[]))
+
+        self.service.refresh_amfi_mutual_fund_batch.assert_not_called()
+        self.service.refresh_history_result.assert_called_once_with(
+            item.security, item.start_date, item.end_date
+        )
+        self.assertEqual(report.results[0].provider, "MFapi")
+
+    def test_non_mutual_fund_incremental_refresh_stays_on_standard_path(self):
+        from market_data.batch import BatchPlan
+
+        item = self.item(
+            1, "Zerodha", "STOCK", "incremental_refresh"
+        )
+        self.service.refresh_history_result.return_value = self.result(
+            provider="NSE"
+        )
+
+        report = self.runner.execute(BatchPlan(planned=[item], skipped=[]))
+
+        self.service.refresh_amfi_mutual_fund_batch.assert_not_called()
+        self.service.refresh_history_result.assert_called_once()
+        self.assertEqual(report.results[0].provider, "NSE")
+
+    def test_amfi_batch_failure_does_not_stop_standard_refreshes(self):
+        from market_data.batch import BatchPlan
+
+        mf_item = self.item(
+            1, "Paytm Money", "MUTUAL_FUND", "incremental_refresh"
+        )
+        stock_item = self.item(
+            2, "Zerodha", "STOCK", "incremental_refresh"
+        )
+        self.service.refresh_amfi_mutual_fund_batch.side_effect = (
+            RuntimeError("AMFI unavailable")
+        )
+        self.service.refresh_history_result.return_value = self.result(
+            provider="NSE"
+        )
+
+        report = self.runner.execute(
+            BatchPlan(planned=[mf_item, stock_item], skipped=[])
+        )
+
+        self.assertEqual(report.failed, 1)
+        self.assertEqual(report.succeeded, 1)
+        self.assertEqual(report.results[0].provider, "AMFI")
+        self.assertIn("AMFI unavailable", report.results[0].error)
+        self.assertEqual(report.results[1].provider, "NSE")
+        self.service.refresh_history_result.assert_called_once()
+
+    def test_missing_amfi_result_is_reported_as_failure(self):
+        from market_data.batch import BatchPlan
+
+        item = self.item(
+            1, "Paytm Money", "MUTUAL_FUND", "incremental_refresh"
+        )
+        self.service.refresh_amfi_mutual_fund_batch.return_value = {}
+
+        report = self.runner.execute(BatchPlan(planned=[item], skipped=[]))
+
+        self.assertEqual(report.failed, 1)
+        self.assertIn("no result", report.results[0].error.lower())
+
+
 if __name__ == "__main__":
     unittest.main()
