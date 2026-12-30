@@ -1,6 +1,6 @@
 """Current/latest portfolio valuation, separate from historical reporting."""
 
-from datetime import date
+from datetime import date, timedelta, timezone
 from decimal import Decimal
 
 from live_performance import calculate_live_xirr
@@ -9,6 +9,7 @@ from live_daily_metrics import build_live_daily_metrics
 
 ZERO = Decimal("0")
 STALE_AFTER_DAYS = 3
+INTRADAY_FX_FRESHNESS = timedelta(minutes=10)
 
 
 def _decimal(value):
@@ -79,17 +80,51 @@ def _select_bank_snapshot(rows):
     return selected, warning_date
 
 
-def _build_fx_lookup(rows):
-    """Build latest direct and inverse INR conversion rates."""
+def _build_fx_lookup(rows, intraday_rows=None, now=None):
+    """Build latest FX lookup, preferring sufficiently fresh intraday rates."""
     result = {}
+
     for row in rows:
         base = row["base_currency"].strip().upper()
         quote = row["quote_currency"].strip().upper()
         key = (base, quote)
-        if key not in result or row["rate_date"] > result[key]["rate_date"]:
-            result[key] = row
-    return result
 
+        if key not in result or row["rate_date"] > result[key]["rate_date"]:
+            selected = dict(row)
+            selected["fx_source"] = "DAILY"
+            selected["quote_time"] = None
+            result[key] = selected
+
+    if now is None:
+        return result
+
+    if now.tzinfo is None or now.utcoffset() is None:
+        raise ValueError("FX lookup timestamp must be timezone-aware")
+
+    now = now.astimezone(timezone.utc)
+
+    for row in intraday_rows or []:
+        quote_time = row["quote_time"]
+
+        if quote_time.tzinfo is None or quote_time.utcoffset() is None:
+            raise ValueError("Intraday FX quote_time must be timezone-aware")
+
+        quote_time = quote_time.astimezone(timezone.utc)
+        age = now - quote_time
+
+        if age < timedelta(0) or age > INTRADAY_FX_FRESHNESS:
+            continue
+
+        base = row["base_currency"].strip().upper()
+        quote = row["quote_currency"].strip().upper()
+        key = (base, quote)
+
+        selected = dict(row)
+        selected["fx_source"] = "INTRADAY"
+        selected["quote_time"] = quote_time
+        result[key] = selected
+
+    return result
 
 def _convert_to_inr(amount, currency, valuation_date, fx_lookup):
     amount = _decimal(amount)
@@ -101,6 +136,8 @@ def _convert_to_inr(amount, currency, valuation_date, fx_lookup):
             "rate": None,
             "rate_date": None,
             "provider": None,
+            "source": None,
+            "quote_time": None,
         }
 
     if currency == "INR":
@@ -109,27 +146,34 @@ def _convert_to_inr(amount, currency, valuation_date, fx_lookup):
             "rate": Decimal("1"),
             "rate_date": valuation_date,
             "provider": "IDENTITY",
+            "source": "IDENTITY",
+            "quote_time": None,
         }
 
     direct = fx_lookup.get((currency, "INR"))
     inverse = fx_lookup.get(("INR", currency))
 
     if direct:
+        selected = direct
         rate = _decimal(direct["close_rate"])
-        rate_date = direct["rate_date"]
-        provider = direct["provider"]
     elif inverse:
+        selected = inverse
         inverse_rate = _decimal(inverse["close_rate"])
         rate = (Decimal("1") / inverse_rate) if inverse_rate else None
-        rate_date = inverse["rate_date"]
-        provider = inverse["provider"]
     else:
         return None, {
             "status": "MISSING",
             "rate": None,
             "rate_date": None,
             "provider": None,
+            "source": None,
+            "quote_time": None,
         }
+
+    rate_date = selected.get("rate_date")
+    provider = selected.get("provider")
+    source = selected.get("fx_source", "DAILY")
+    quote_time = selected.get("quote_time")
 
     if rate is None or rate <= ZERO:
         return None, {
@@ -137,16 +181,24 @@ def _convert_to_inr(amount, currency, valuation_date, fx_lookup):
             "rate": None,
             "rate_date": rate_date,
             "provider": provider,
+            "source": source,
+            "quote_time": quote_time,
         }
 
-    status = _freshness(rate_date, valuation_date)
+    status = (
+        "FRESH"
+        if source == "INTRADAY"
+        else _freshness(rate_date, valuation_date)
+    )
+
     return amount * rate, {
         "status": status,
         "rate": rate,
         "rate_date": rate_date,
         "provider": provider,
+        "source": source,
+        "quote_time": quote_time,
     }
-
 
 def _valid_security_price(value):
     """Return True only for finite, strictly positive prices."""
@@ -367,7 +419,27 @@ def build_current_valuation(fetch_all):
             rate_date DESC,
             fetched_at DESC;
     """, (valuation_date,))
-    fx_lookup = _build_fx_lookup(fx_rows)
+    intraday_fx_rows = fetch_all("""
+        SELECT DISTINCT ON (base_currency, quote_currency)
+            base_currency,
+            quote_currency,
+            quote_time,
+            close_rate,
+            provider
+        FROM fx_intraday_rates
+        WHERE quote_time <= NOW()
+        ORDER BY
+            base_currency,
+            quote_currency,
+            quote_time DESC,
+            fetched_at DESC;
+    """)
+
+    fx_lookup = _build_fx_lookup(
+        fx_rows,
+        intraday_rows=intraday_fx_rows,
+        now=clock["generated_at"],
+    )
 
     wallets = fetch_all("""
         SELECT

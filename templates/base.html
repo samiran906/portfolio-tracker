@@ -76,6 +76,14 @@
                 <strong id="valuation-date">—</strong>
             </div>
 
+            <div class="header-fx">
+                <span class="meta-label">USD / INR</span>
+                <strong id="header-fx-rate">—</strong>
+                <span id="header-fx-source" class="header-fx-source">
+                    FX unavailable
+                </span>
+            </div>
+
             <div class="status-pill" id="status">
                 <span class="status-dot"></span>Loading
             </div>
@@ -102,6 +110,9 @@
 
     {% block scripts %}
     {% endblock %}
+
+    <script data-cfasync="false"
+            src="{{ url_for('static', filename='js/fx-header.js') }}"></script>
 
 </body>
 </html>

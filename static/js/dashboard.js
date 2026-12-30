@@ -19,8 +19,8 @@ let allHoldings = [];
 let activeHoldingsAccount = "all";
 
 
-const LIVE_REFRESH_INTERVAL_MS = 65_000;
-const LIVE_INITIAL_REFRESH_DELAY_MS = 8_000;
+const LIVE_REFRESH_INTERVAL_MS = 60_000;
+const LIVE_INITIAL_REFRESH_DELAY_MS = 1_000;
 
 let liveRefreshTimer = null;
 let liveRefreshInFlight = false;

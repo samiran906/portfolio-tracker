@@ -1,7 +1,7 @@
 """Unit tests for current portfolio valuation helpers."""
 
 import unittest
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 from current_valuation import (
@@ -188,6 +188,150 @@ class FxLookupTests(unittest.TestCase):
             lookup[("USD", "INR")]["provider"],
             "NEW",
         )
+
+
+class IntradayFxTests(unittest.TestCase):
+
+    def setUp(self):
+        self.today = date(2026, 12, 30)
+        self.now = datetime(2026, 12, 30, 10, 0, tzinfo=timezone.utc)
+
+        self.daily = [{
+            "base_currency": "USD",
+            "quote_currency": "INR",
+            "rate_date": date(2026, 12, 29),
+            "close_rate": Decimal("90.00"),
+            "provider": "YAHOO_DAILY",
+        }]
+
+    def intraday(self, quote_time, rate="92.50"):
+        return [{
+            "base_currency": "USD",
+            "quote_currency": "INR",
+            "quote_time": quote_time,
+            "close_rate": Decimal(rate),
+            "provider": "YAHOO_1M",
+        }]
+
+    def convert(self, lookup):
+        return _convert_to_inr(
+            Decimal("100"),
+            "USD",
+            self.today,
+            lookup,
+        )
+
+    def test_fresh_intraday_overrides_daily_rate(self):
+        quote_time = self.now - timedelta(minutes=5)
+        lookup = _build_fx_lookup(
+            self.daily,
+            self.intraday(quote_time),
+            self.now,
+        )
+
+        amount, info = self.convert(lookup)
+
+        self.assertEqual(amount, Decimal("9250.00"))
+        self.assertEqual(info["source"], "INTRADAY")
+        self.assertEqual(info["provider"], "YAHOO_1M")
+        self.assertEqual(info["status"], "FRESH")
+        self.assertEqual(info["quote_time"], quote_time)
+
+    def test_intraday_exactly_ten_minutes_old_is_fresh(self):
+        quote_time = self.now - timedelta(minutes=10)
+        lookup = _build_fx_lookup(
+            self.daily,
+            self.intraday(quote_time),
+            self.now,
+        )
+
+        amount, info = self.convert(lookup)
+
+        self.assertEqual(amount, Decimal("9250.00"))
+        self.assertEqual(info["source"], "INTRADAY")
+        self.assertEqual(info["status"], "FRESH")
+
+    def test_stale_intraday_falls_back_to_daily(self):
+        quote_time = self.now - timedelta(minutes=11)
+        lookup = _build_fx_lookup(
+            self.daily,
+            self.intraday(quote_time),
+            self.now,
+        )
+
+        amount, info = self.convert(lookup)
+
+        self.assertEqual(amount, Decimal("9000.00"))
+        self.assertEqual(info["source"], "DAILY")
+        self.assertEqual(info["provider"], "YAHOO_DAILY")
+
+    def test_future_intraday_is_ignored(self):
+        quote_time = self.now + timedelta(minutes=1)
+        lookup = _build_fx_lookup(
+            self.daily,
+            self.intraday(quote_time),
+            self.now,
+        )
+
+        amount, info = self.convert(lookup)
+
+        self.assertEqual(amount, Decimal("9000.00"))
+        self.assertEqual(info["source"], "DAILY")
+
+    def test_daily_only_lookup_remains_supported(self):
+        lookup = _build_fx_lookup(self.daily)
+
+        amount, info = self.convert(lookup)
+
+        self.assertEqual(amount, Decimal("9000.00"))
+        self.assertEqual(info["source"], "DAILY")
+
+    def test_intraday_inverse_conversion(self):
+        quote_time = self.now - timedelta(minutes=2)
+        inverse = [{
+            "base_currency": "INR",
+            "quote_currency": "USD",
+            "quote_time": quote_time,
+            "close_rate": Decimal("0.01"),
+            "provider": "YAHOO_1M",
+        }]
+
+        lookup = _build_fx_lookup([], inverse, self.now)
+
+        amount, info = self.convert(lookup)
+
+        self.assertEqual(amount, Decimal("10000"))
+        self.assertEqual(info["source"], "INTRADAY")
+        self.assertEqual(info["status"], "FRESH")
+
+    def test_intraday_without_daily_rate_is_supported(self):
+        quote_time = self.now - timedelta(minutes=2)
+        lookup = _build_fx_lookup(
+            [],
+            self.intraday(quote_time),
+            self.now,
+        )
+
+        amount, info = self.convert(lookup)
+
+        self.assertEqual(amount, Decimal("9250.00"))
+        self.assertEqual(info["source"], "INTRADAY")
+
+    def test_naive_now_is_rejected(self):
+        with self.assertRaises(ValueError):
+            _build_fx_lookup(
+                self.daily,
+                [],
+                datetime(2026, 12, 30, 10, 0),
+            )
+
+    def test_naive_intraday_timestamp_is_rejected(self):
+        with self.assertRaises(ValueError):
+            _build_fx_lookup(
+                self.daily,
+                self.intraday(datetime(2026, 12, 30, 9, 58)),
+                self.now,
+            )
 
 
 class BankSnapshotSelectionTests(unittest.TestCase):

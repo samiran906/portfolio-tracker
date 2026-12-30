@@ -330,3 +330,38 @@ tbody td:first-child {
         flex-direction: column;
     }
 }
+
+
+/* Shared USD/INR header indicator */
+.header-fx {
+    min-width: 100px;
+    text-align: right;
+    white-space: nowrap;
+}
+
+.header-fx strong {
+    display: block;
+    margin-top: 4px;
+    font-size: 15px;
+    font-variant-numeric: tabular-nums;
+}
+
+.header-fx-source {
+    display: block;
+    margin-top: 2px;
+    color: var(--muted);
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: .03em;
+}
+
+.header-fx-source.stale {
+    color: var(--negative);
+}
+
+@media(max-width:650px) {
+    .header-fx {
+        text-align: left;
+    }
+}

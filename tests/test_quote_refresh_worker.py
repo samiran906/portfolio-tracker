@@ -1,5 +1,6 @@
 """Tests for the asynchronous dashboard quote-refresh worker."""
 
+from datetime import datetime, timezone
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -66,6 +67,13 @@ class QuoteRefreshWorkerTests(unittest.TestCase):
         self.storage = MagicMock()
         self.service = MagicMock()
         self.runner = MagicMock()
+        self.fx_intraday_service = MagicMock()
+        self.fx_intraday_service.refresh_latest.return_value = {
+            "status": "success",
+            "records_written": 1,
+            "quote_time": None,
+            "provider": "YAHOO_1M",
+        }
 
         self.storage.get_active_market_data_securities.return_value = [
             {"security_id": 101, "instrument_type": "STOCK"}
@@ -98,6 +106,7 @@ class QuoteRefreshWorkerTests(unittest.TestCase):
                 connection_factory=MagicMock(return_value=connection),
                 market_data_service=self.service,
                 state_manager=self.state,
+                fx_intraday_service=self.fx_intraday_service,
             )
 
     def test_success_completes_job_persists_cooldown_and_releases_lock(self):
@@ -142,9 +151,11 @@ class QuoteRefreshWorkerTests(unittest.TestCase):
                 connection_factory=connection_factory,
                 market_data_service=self.service,
                 state_manager=self.state,
+                fx_intraday_service=self.fx_intraday_service,
             )
 
         self.assertEqual(result, 0)
+        self.fx_intraday_service.refresh_latest.assert_not_called()
         connection_factory.assert_not_called()
         self.storage.get_active_market_data_securities.assert_not_called()
         self.runner.execute.assert_not_called()
@@ -185,6 +196,7 @@ class QuoteRefreshWorkerTests(unittest.TestCase):
             self.state.updates[-1][2]["retry_after_seconds"],
             23,
         )
+        self.fx_intraday_service.refresh_latest.assert_called_once()
         self.storage.get_active_market_data_securities.assert_not_called()
         self.runner.execute.assert_not_called()
 
@@ -192,6 +204,47 @@ class QuoteRefreshWorkerTests(unittest.TestCase):
         self.assertFalse(any("INSERT INTO market_data_refresh_state" in q for q in sql))
         self.assertTrue(any("pg_advisory_unlock" in q for q in sql))
         self.assertEqual(connection.close_count, 1)
+
+    def test_fx_failure_does_not_prevent_stock_batch(self):
+        connection = FakeConnection([
+            {"acquired": True},
+            {"retry_after_seconds": 0},
+        ])
+        self.fx_intraday_service.refresh_latest.side_effect = RuntimeError(
+            "simulated FX failure"
+        )
+
+        result = self.run_worker(connection)
+
+        self.assertEqual(result, 0)
+        self.runner.execute.assert_called_once()
+        self.assertEqual(self.state.status(), ["running", "completed"])
+        self.assertEqual(
+            self.state.updates[-1][2]["fx_intraday"]["status"],
+            "failed",
+        )
+
+    def test_fx_quote_time_is_serialized_before_job_state_update(self):
+        connection = FakeConnection([
+            {"acquired": True},
+            {"retry_after_seconds": 0},
+        ])
+        quote_time = datetime(2026, 12, 30, 18, 24, tzinfo=timezone.utc)
+        self.fx_intraday_service.refresh_latest.return_value = {
+            "status": "success",
+            "records_written": 1,
+            "quote_time": quote_time,
+            "provider": "YAHOO_1M",
+        }
+
+        result = self.run_worker(connection)
+
+        self.assertEqual(result, 0)
+        self.assertEqual(self.state.status(), ["running", "completed"])
+        self.assertEqual(
+            self.state.updates[-1][2]["fx_intraday"]["quote_time"],
+            quote_time.isoformat(),
+        )
 
     def test_batch_exception_marks_failed_and_releases_lock(self):
         connection = FakeConnection([

@@ -211,6 +211,92 @@ def create_app():
             "error": "database query failed"
         }), 503
 
+    @app.get("/api/fx/current")
+    def current_fx_rate():
+        """Return the best available USD/INR rate for the shared header."""
+        row = _fetch_one(
+            """
+            WITH clock AS (
+                SELECT
+                    NOW() AS now_utc,
+                    get_current_portfolio_valuation_date()
+                        AS valuation_date
+            ),
+            intraday AS (
+                SELECT
+                    quote_time,
+                    close_rate
+                FROM fx_intraday_rates
+                WHERE base_currency = 'USD'
+                  AND quote_currency = 'INR'
+                  AND quote_time <= NOW()
+                ORDER BY quote_time DESC
+                LIMIT 1
+            ),
+            daily AS (
+                SELECT
+                    rate_date,
+                    close_rate
+                FROM fx_rates
+                WHERE base_currency = 'USD'
+                  AND quote_currency = 'INR'
+                  AND rate_date <= (
+                      SELECT valuation_date FROM clock
+                  )
+                ORDER BY rate_date DESC, fetched_at DESC
+                LIMIT 1
+            )
+            SELECT
+                CASE
+                    WHEN i.quote_time >=
+                         c.now_utc - INTERVAL '10 minutes'
+                    THEN i.close_rate
+                    ELSE d.close_rate
+                END AS rate,
+                CASE
+                    WHEN i.quote_time >=
+                         c.now_utc - INTERVAL '10 minutes'
+                    THEN 'INTRADAY'
+                    WHEN d.rate_date IS NOT NULL
+                    THEN 'DAILY'
+                    ELSE NULL
+                END AS source,
+                CASE
+                    WHEN i.quote_time >=
+                         c.now_utc - INTERVAL '10 minutes'
+                    THEN 'FRESH'
+                    WHEN d.rate_date IS NULL
+                    THEN 'UNAVAILABLE'
+                    WHEN c.valuation_date - d.rate_date <= 3
+                    THEN 'FRESH'
+                    ELSE 'STALE'
+                END AS status,
+                CASE
+                    WHEN i.quote_time >=
+                         c.now_utc - INTERVAL '10 minutes'
+                    THEN i.quote_time
+                    ELSE NULL
+                END AS quote_time,
+                CASE
+                    WHEN i.quote_time >=
+                         c.now_utc - INTERVAL '10 minutes'
+                    THEN NULL
+                    ELSE d.rate_date
+                END AS rate_date
+            FROM clock c
+            LEFT JOIN intraday i ON TRUE
+            LEFT JOIN daily d ON TRUE;
+            """
+        )
+
+        return jsonify(_json_safe(row or {
+            "rate": None,
+            "source": None,
+            "status": "UNAVAILABLE",
+            "quote_time": None,
+            "rate_date": None,
+        }))
+
     @app.get("/health")
     def health():
         row = _fetch_one(
