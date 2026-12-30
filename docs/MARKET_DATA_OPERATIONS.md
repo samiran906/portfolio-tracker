@@ -83,3 +83,32 @@ python -c "from market_data.batch_cli import run_fx_refresh; run_fx_refresh()"
 - A ten-year requested window does not guarantee daily provider coverage.
 - Security price refreshes and FX refreshes are separate operations.
 - This workflow does not import or modify transactions, holdings, cost basis, or commissions.
+
+## Dashboard quote refresh
+
+The dashboard quote-refresh operation is asynchronous.
+
+- POST `/api/market-data/quotes/refresh` queues a refresh and returns
+  HTTP 202 with a job ID.
+- GET `/api/market-data/quotes/refresh/<job_id>` returns the job state.
+- The dashboard polls the status endpoint while the worker runs.
+- The worker retains the PostgreSQL advisory lock and the existing
+  cooldown, which starts after a completed batch.
+- Job state is stored under
+  `~/.local/state/portfolio-tracker/quote-refresh.json`.
+- The worker log is written to
+  `~/.local/state/portfolio-tracker/quote-refresh-worker.log`.
+
+The dashboard quote batch refreshes its existing supported quote
+instruments. Mutual-fund NAV history is handled by the historical
+market-data batch workflow.
+
+## MFapi retry behaviour
+
+MFapi history and latest-NAV requests retry transient network failures
+and HTTP 429, 500, 502, 503 and 504 responses.
+
+The provider makes at most three attempts, with 1-second and 2-second
+delays between attempts. Other HTTP errors are not retried. Persistent
+failures are returned as market-data errors and remain visible to the
+batch report.

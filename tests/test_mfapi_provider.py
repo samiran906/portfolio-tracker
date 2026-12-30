@@ -5,7 +5,7 @@ import unittest
 from datetime import date
 from io import BytesIO
 from unittest.mock import patch
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 
 from market_data.models import PriceBar
 from market_data.providers.mfapi_provider import MFapiProvider
@@ -72,6 +72,114 @@ class MFapiProviderTests(unittest.TestCase):
                 "12345",
                 date(2026, 10, 1),
             )
+
+    @patch("market_data.providers.mfapi_provider.time.sleep")
+    @patch("market_data.providers.mfapi_provider.urlopen")
+    def test_history_retries_timeout_then_succeeds(self, urlopen, sleep):
+        urlopen.side_effect = [
+            TimeoutError("read timed out"),
+            fake_response({
+                "data": [{"date": "27-10-2026", "nav": "125.50"}],
+            }),
+        ]
+
+        bars = MFapiProvider().get_history("12345", date(2026, 10, 1))
+
+        self.assertEqual(len(bars), 1)
+        self.assertEqual(str(bars[0].close), "125.50")
+        self.assertEqual(urlopen.call_count, 2)
+        sleep.assert_called_once_with(1.0)
+
+    @patch("market_data.providers.mfapi_provider.time.sleep")
+    @patch("market_data.providers.mfapi_provider.urlopen")
+    def test_latest_nav_retries_network_failure_then_succeeds(
+        self, urlopen, sleep
+    ):
+        urlopen.side_effect = [
+            URLError("temporary network failure"),
+            fake_response({
+                "data": [{"date": "27-10-2026", "nav": "125.50"}],
+            }),
+        ]
+
+        nav = MFapiProvider().get_latest_nav("12345")
+
+        self.assertEqual(nav.price_date, date(2026, 10, 27))
+        self.assertEqual(str(nav.close), "125.50")
+        self.assertEqual(urlopen.call_count, 2)
+        sleep.assert_called_once_with(1.0)
+
+    @patch("market_data.providers.mfapi_provider.time.sleep")
+    @patch("market_data.providers.mfapi_provider.urlopen")
+    def test_history_retries_exhausted_preserves_error(self, urlopen, sleep):
+        urlopen.side_effect = TimeoutError("read timed out")
+
+        with self.assertRaisesRegex(
+            MarketDataError, "MFapi request failed for scheme 12345"
+        ):
+            MFapiProvider().get_history("12345", date(2026, 10, 1))
+
+        self.assertEqual(urlopen.call_count, 3)
+        self.assertEqual(
+            [call.args[0] for call in sleep.call_args_list],
+            [1.0, 2.0],
+        )
+
+    @patch("market_data.providers.mfapi_provider.time.sleep")
+    @patch("market_data.providers.mfapi_provider.urlopen")
+    def test_http_503_is_retried(self, urlopen, sleep):
+        urlopen.side_effect = [
+            HTTPError(
+                "https://api.mfapi.in/mf/12345",
+                503,
+                "Service Unavailable",
+                {},
+                None,
+            ),
+            fake_response({
+                "data": [{"date": "27-10-2026", "nav": "125.50"}],
+            }),
+        ]
+
+        bars = MFapiProvider().get_history("12345", date(2026, 10, 1))
+
+        self.assertEqual(len(bars), 1)
+        self.assertEqual(urlopen.call_count, 2)
+        sleep.assert_called_once_with(1.0)
+
+    @patch("market_data.providers.mfapi_provider.time.sleep")
+    @patch("market_data.providers.mfapi_provider.urlopen")
+    def test_http_404_is_not_retried(self, urlopen, sleep):
+        urlopen.side_effect = HTTPError(
+            "https://api.mfapi.in/mf/12345",
+            404,
+            "Not Found",
+            {},
+            None,
+        )
+
+        with self.assertRaisesRegex(MarketDataError, "HTTP 404"):
+            MFapiProvider().get_history("12345", date(2026, 10, 1))
+
+        self.assertEqual(urlopen.call_count, 1)
+        sleep.assert_not_called()
+
+    @patch("market_data.providers.mfapi_provider.time.sleep")
+    @patch("market_data.providers.mfapi_provider.urlopen")
+    def test_latest_nav_retries_exhausted(self, urlopen, sleep):
+        urlopen.side_effect = TimeoutError("read timed out")
+
+        with self.assertRaisesRegex(
+            MarketDataError,
+            "MFapi latest NAV request failed for scheme 12345",
+        ):
+            MFapiProvider().get_latest_nav("12345")
+
+        self.assertEqual(urlopen.call_count, 3)
+        self.assertEqual(
+            [call.args[0] for call in sleep.call_args_list],
+            [1.0, 2.0],
+        )
 
     @patch("market_data.providers.mfapi_provider.urlopen")
     def test_latest_nav_uses_dedicated_endpoint(self, urlopen):

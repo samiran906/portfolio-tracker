@@ -1069,3 +1069,33 @@ Latest five-request `/api/dashboard` benchmark:
 - Approximately 61.4% faster than the original 7.903 s baseline.
 
 The migration is deployed. No Git commit or push has been made.
+
+## Application and market-data checkpoint — 30 December 2026
+
+### Dashboard quote refresh
+
+Dashboard quote refresh now runs asynchronously.
+
+The refresh POST endpoint queues a background worker and returns a job
+ID. The frontend polls the job-status endpoint rather than waiting for
+provider calls to finish inside the original HTTP request.
+
+Relevant modules:
+- `market_data/quote_refresh_state.py`: atomic job-state persistence,
+  inter-process locking and stale-job recovery.
+- `market_data/quote_refresh_worker.py`: background quote batch,
+  PostgreSQL advisory lock and cooldown handling.
+- `market_data/flask_routes.py`: queue and status endpoints.
+- `static/js/dashboard.js`: polling and refresh-state presentation.
+
+The quote batch retains its existing provider scope. Mutual-fund NAV
+history is refreshed through the historical market-data workflow.
+
+### MFapi reliability
+
+`market_data/providers/mfapi_provider.py` now applies bounded retries
+to transient network failures and HTTP 429, 500, 502, 503 and 504
+responses. It makes at most three attempts, with delays of 1 and
+2 seconds. Non-retryable errors are surfaced without retrying.
+
+Provider and asynchronous quote-refresh tests were added or updated.

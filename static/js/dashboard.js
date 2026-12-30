@@ -55,6 +55,9 @@ async function fetchCurrentValuation() {
     return data;
 }
 
+const QUOTE_REFRESH_POLL_INTERVAL_MS = 1500;
+const QUOTE_REFRESH_MAX_WAIT_MS = 15 * 60 * 1000;
+
 async function triggerQuoteRefresh() {
     try {
         const response = await fetch("/api/market-data/quotes/refresh", {
@@ -63,28 +66,93 @@ async function triggerQuoteRefresh() {
             cache: "no-store"
         });
 
+        const result = await response.json();
+
         if (response.status === 429) {
-            const result = await response.json();
             return {
                 state: "cooldown",
                 retryAfter: Number(result.retry_after_seconds) || 60
             };
         }
 
-        if (response.status === 202) {
-            return { state: "already_running" };
+        if (response.status === 202 && result.job_id) {
+            return await waitForQuoteRefresh(result.job_id);
         }
 
         if (!response.ok) {
-            console.warn("Quote refresh failed:", response.status);
-            return { state: "failed" };
+            console.warn("Quote refresh failed:", result);
+            return { state: "failed", error: result.error };
         }
 
-        return { state: "completed" };
+        return { state: result.status || "failed" };
     } catch (error) {
         console.warn("Unable to trigger quote refresh:", error);
-        return { state: "failed" };
+        return { state: "failed", error: error.message };
     }
+}
+
+function sleep(milliseconds) {
+    return new Promise(resolve => setTimeout(resolve, milliseconds));
+}
+
+async function waitForQuoteRefresh(jobId) {
+    const startedAt = Date.now();
+
+    while (Date.now() - startedAt < QUOTE_REFRESH_MAX_WAIT_MS) {
+        await sleep(QUOTE_REFRESH_POLL_INTERVAL_MS);
+
+        try {
+            const response = await fetch(
+                `/api/market-data/quotes/refresh/${encodeURIComponent(jobId)}`,
+                {
+                    headers: { "Accept": "application/json" },
+                    cache: "no-store"
+                }
+            );
+
+            if (!response.ok) {
+                throw new Error(
+                    `Quote-refresh status returned HTTP ${response.status}`
+                );
+            }
+
+            const job = await response.json();
+
+            if (job.status === "completed") {
+                return { state: "completed", job };
+            }
+
+            if (job.status === "failed") {
+                return {
+                    state: "failed",
+                    error: job.error || "Quote refresh failed."
+                };
+            }
+
+            if (job.status === "cooldown") {
+                return {
+                    state: "cooldown",
+                    retryAfter: Number(job.retry_after_seconds) || 60
+                };
+            }
+
+            if (job.status === "already_running") {
+                return { state: "already_running" };
+            }
+
+            if (job.status === "not_found") {
+                return { state: "failed", error: "Quote-refresh job not found." };
+            }
+        } catch (error) {
+            console.warn("Quote-refresh status polling failed:", error);
+            return { state: "failed", error: error.message };
+        }
+    }
+
+    return {
+        state: "failed",
+        error: "Quote refresh did not finish within the 15-minute wait limit."
+    };
 }
 
 function applyCurrentValuation(data) {
@@ -450,7 +518,7 @@ async function runLiveRefresh(refreshQuotes = true) {
         } else if (refreshState.state === "failed") {
             setStatus("Live · Refresh unavailable", "");
         } else if (refreshState.state === "already_running") {
-            setStatus("Live · Refresh in progress", "success");
+            setStatus("Live · Another refresh is running", "");
         } else if (refreshState.state === "cooldown") {
             setStatus("Live · Latest available", "success");
         } else {

@@ -2,6 +2,7 @@
 
 import json
 import re
+import time
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from urllib.error import HTTPError, URLError
@@ -13,6 +14,10 @@ from market_data.errors import MarketDataError
 
 
 BASE_URL = "https://api.mfapi.in/mf"
+
+MAX_ATTEMPTS = 3
+RETRY_DELAYS = (1.0, 2.0)
+RETRYABLE_HTTP_CODES = {429, 500, 502, 503, 504}
 
 
 def _parse_nav(value) -> Decimal:
@@ -48,6 +53,73 @@ class MFapiProvider:
             raise ValueError("MFapi scheme code must contain only digits")
         return code
 
+    def _request_json(
+        self,
+        request: Request,
+        scheme_code: str,
+        *,
+        latest: bool = False,
+    ) -> dict:
+        """Fetch JSON with bounded retries for transient provider failures."""
+        operation = "MFapi latest NAV request" if latest else "MFapi request"
+
+        for attempt in range(MAX_ATTEMPTS):
+            try:
+                with urlopen(request, timeout=self.timeout) as response:
+                    payload = json.loads(response.read().decode("utf-8"))
+
+                if not isinstance(payload, dict):
+                    raise MarketDataError(
+                        "MFapi latest NAV response has an unexpected format"
+                        if latest
+                        else "MFapi response has an unexpected format"
+                    )
+
+                return payload
+
+            except HTTPError as exc:
+                retryable = exc.code in RETRYABLE_HTTP_CODES
+                if retryable and attempt < MAX_ATTEMPTS - 1:
+                    time.sleep(RETRY_DELAYS[attempt])
+                    continue
+
+                if latest:
+                    raise MarketDataError(
+                        f"MFapi latest NAV request failed with HTTP {exc.code} "
+                        f"for scheme {scheme_code}"
+                    ) from exc
+
+                raise MarketDataError(
+                    f"MFapi request failed with HTTP {exc.code} "
+                    f"for scheme {scheme_code}"
+                ) from exc
+
+            except (URLError, TimeoutError, OSError) as exc:
+                if attempt < MAX_ATTEMPTS - 1:
+                    time.sleep(RETRY_DELAYS[attempt])
+                    continue
+
+                if latest:
+                    raise MarketDataError(
+                        f"MFapi latest NAV request failed for scheme {scheme_code}"
+                    ) from exc
+
+                raise MarketDataError(
+                    f"MFapi request failed for scheme {scheme_code}"
+                ) from exc
+
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                if latest:
+                    raise MarketDataError(
+                        f"MFapi returned invalid latest NAV JSON for scheme {scheme_code}"
+                    ) from exc
+
+                raise MarketDataError(
+                    f"MFapi returned invalid JSON for scheme {scheme_code}"
+                ) from exc
+
+        raise RuntimeError(f"{operation} exhausted unexpectedly")
+
     def get_history(
         self,
         scheme_code: str,
@@ -77,24 +149,7 @@ class MFapiProvider:
             },
         )
 
-        try:
-            with urlopen(request, timeout=self.timeout) as response:
-                payload = json.loads(response.read().decode("utf-8"))
-        except HTTPError as exc:
-            raise MarketDataError(
-                f"MFapi request failed with HTTP {exc.code} for scheme {code}"
-            ) from exc
-        except (URLError, TimeoutError, OSError) as exc:
-            raise MarketDataError(
-                f"MFapi request failed for scheme {code}"
-            ) from exc
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise MarketDataError(
-                f"MFapi returned invalid JSON for scheme {code}"
-            ) from exc
-
-        if not isinstance(payload, dict):
-            raise MarketDataError("MFapi response has an unexpected format")
+        payload = self._request_json(request, code)
 
         data = payload.get("data")
         if not isinstance(data, list):
@@ -135,25 +190,7 @@ class MFapiProvider:
             },
         )
 
-        try:
-            with urlopen(request, timeout=self.timeout) as response:
-                payload = json.loads(response.read().decode("utf-8"))
-        except HTTPError as exc:
-            raise MarketDataError(
-                f"MFapi latest NAV request failed with HTTP {exc.code} "
-                f"for scheme {code}"
-            ) from exc
-        except (URLError, TimeoutError, OSError) as exc:
-            raise MarketDataError(
-                f"MFapi latest NAV request failed for scheme {code}"
-            ) from exc
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise MarketDataError(
-                f"MFapi returned invalid latest NAV JSON for scheme {code}"
-            ) from exc
-
-        if not isinstance(payload, dict):
-            raise MarketDataError("MFapi latest NAV response has an unexpected format")
+        payload = self._request_json(request, code, latest=True)
 
         data = payload.get("data")
         if not isinstance(data, list) or not data:

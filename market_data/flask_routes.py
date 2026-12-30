@@ -1,12 +1,16 @@
 """Flask endpoints for per-security market-data refreshes."""
 
 from datetime import date
+import os
+import subprocess
+import sys
+import uuid
 
 from flask import Blueprint, jsonify, request
 
 from market_data.service import MarketDataService
 from market_data.storage import MarketDataStorage
-from market_data.quote_batch import QuoteBatchRunner
+from market_data.quote_refresh_state import QuoteRefreshState
 
 
 SUPPORTED_INSTRUMENT_TYPES = {"STOCK", "ETF", "MUTUAL_FUND"}
@@ -43,6 +47,8 @@ SECURITY_LOOKUP_SQL = """
 def create_market_data_blueprint(
     connection_factory,
     market_data_service=None,
+    quote_refresh_state=None,
+    worker_launcher=None,
 ):
     """Create the market-data Blueprint with injectable dependencies."""
 
@@ -56,9 +62,8 @@ def create_market_data_blueprint(
     if market_data_service is None:
         market_data_service = MarketDataService(storage)
 
-    quote_batch_runner = QuoteBatchRunner(
-        market_data_service,
-        delay_seconds=1.0,
+    quote_refresh_state = quote_refresh_state or QuoteRefreshState(
+        stale_after_seconds=1800,
     )
 
     def load_security(security_id):
@@ -225,125 +230,118 @@ def create_market_data_blueprint(
         )
 
 
+
+    def launch_quote_refresh_worker(job_id):
+        """Launch the quote worker independently of the HTTP request."""
+        state_dir = os.path.join(
+            os.path.expanduser("~"),
+            ".local",
+            "state",
+            "portfolio-tracker",
+        )
+        os.makedirs(state_dir, mode=0o700, exist_ok=True)
+
+        log_path = os.path.join(
+            state_dir,
+            "quote-refresh-worker.log",
+        )
+
+        log_file = open(
+            log_path,
+            "a",
+            encoding="utf-8",
+            buffering=1,
+        )
+
+        try:
+            process = subprocess.Popen(
+                [
+                    sys.executable,
+                    "-m",
+                    "market_data.quote_refresh_worker",
+                    "--job-id",
+                    str(job_id),
+                ],
+                cwd=os.path.dirname(
+                    os.path.dirname(os.path.abspath(__file__))
+                ),
+                stdin=subprocess.DEVNULL,
+                stdout=log_file,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+                close_fds=True,
+            )
+        finally:
+            log_file.close()
+
+        return process.pid
+
+    launch_worker = worker_launcher or launch_quote_refresh_worker
+
     @blueprint.post("/quotes/refresh")
     def refresh_active_quotes():
-        """Refresh active portfolio quotes with a shared cooldown."""
-        with connection_factory() as lock_connection:
-            lock_acquired = False
+        """Queue a background refresh and return without waiting for providers."""
+        job_id = str(uuid.uuid4())
+
+        try:
+            job, created = quote_refresh_state.create_job(job_id)
+
+            if not created:
+                return jsonify({
+                    "status": job["status"],
+                    "job_id": job["job_id"],
+                    "message": "A quote refresh is already active.",
+                }), 202
 
             try:
-                with lock_connection.cursor() as cursor:
-                    cursor.execute(
-                        """
-                        SELECT pg_try_advisory_lock(%s, %s) AS acquired
-                        """,
-                        (
-                            QUOTE_REFRESH_LOCK_NAMESPACE,
-                            QUOTE_REFRESH_LOCK_ID,
-                        ),
-                    )
-                    lock_acquired = cursor.fetchone()["acquired"]
-
-                if not lock_acquired:
-                    return jsonify({
-                        "status": "already_running",
-                        "message": "A quote refresh is already running.",
-                    }), 202
-
-                # Session-level advisory locks survive transaction commits.
-                lock_connection.commit()
-
-                with lock_connection.cursor() as cursor:
-                    cursor.execute(
-                        """
-                        SELECT GREATEST(
-                            0,
-                            CEIL(EXTRACT(EPOCH FROM (
-                                last_completed_at
-                                + (%s * INTERVAL '1 second')
-                                - NOW()
-                            )))::int
-                        ) AS retry_after_seconds
-                        FROM market_data_refresh_state
-                        WHERE refresh_key = %s
-                        """,
-                        (
-                            QUOTE_REFRESH_COOLDOWN_SECONDS,
-                            QUOTE_REFRESH_KEY,
-                        ),
-                    )
-                    cooldown_row = cursor.fetchone()
-
-                # Finish the cooldown-read transaction before provider calls.
-                lock_connection.commit()
-
-                if (
-                    cooldown_row
-                    and cooldown_row["retry_after_seconds"] > 0
-                ):
-                    return jsonify({
-                        "status": "cooldown",
-                        "retry_after_seconds": (
-                            cooldown_row["retry_after_seconds"]
-                        ),
-                    }), 429
-
-                securities = storage.get_active_market_data_securities()
-                report = quote_batch_runner.execute(securities)
-
-                # Persist cooldown only after the batch completes.
-                with lock_connection.cursor() as cursor:
-                    cursor.execute(
-                        """
-                        INSERT INTO market_data_refresh_state (
-                            refresh_key,
-                            last_completed_at
-                        )
-                        VALUES (%s, NOW())
-                        ON CONFLICT (refresh_key)
-                        DO UPDATE SET
-                            last_completed_at = EXCLUDED.last_completed_at
-                        """,
-                        (QUOTE_REFRESH_KEY,),
-                    )
-
-                lock_connection.commit()
-
-                return jsonify({
-                    "status": "completed",
-                    "cooldown_seconds": QUOTE_REFRESH_COOLDOWN_SECONDS,
-                    **report,
-                }), 200
-
+                launch_worker(job["job_id"])
             except Exception as exc:
-                lock_connection.rollback()
+                quote_refresh_state.update_job(
+                    job["job_id"],
+                    "failed",
+                    error=(
+                        "Could not launch quote-refresh worker: "
+                        f"{type(exc).__name__}: {exc}"
+                    ),
+                )
                 return jsonify({
                     "status": "failed",
-                    "error": str(exc),
+                    "job_id": job["job_id"],
+                    "error": "Could not launch quote-refresh worker.",
                 }), 500
 
-            finally:
-                if lock_acquired:
-                    try:
-                        # Recover from any unfinished or failed transaction.
-                        lock_connection.rollback()
 
-                        with lock_connection.cursor() as cursor:
-                            cursor.execute(
-                                """
-                                SELECT pg_advisory_unlock(%s, %s)
-                                """,
-                                (
-                                    QUOTE_REFRESH_LOCK_NAMESPACE,
-                                    QUOTE_REFRESH_LOCK_ID,
-                                ),
-                            )
+            return jsonify({
+                "status": "queued",
+                "job_id": job["job_id"],
+                "message": "Quote refresh queued.",
+            }), 202
 
-                        lock_connection.commit()
+        except Exception as exc:
+            return jsonify({
+                "status": "failed",
+                "error": f"{type(exc).__name__}: {exc}",
+            }), 500
 
-                    except Exception:
-                        # Closing the connection releases any remaining
-                        # session-level advisory lock.
-                        lock_connection.rollback()
+    @blueprint.get("/quotes/refresh/<job_id>")
+    def get_quote_refresh_status(job_id):
+        """Return the state of one quote-refresh job."""
+        try:
+            job = quote_refresh_state.get_job(job_id)
+
+            if job is None:
+                return jsonify({
+                    "status": "not_found",
+                    "job_id": job_id,
+                }), 404
+
+            return jsonify(job), 200
+
+        except Exception as exc:
+            return jsonify({
+                "status": "failed",
+                "job_id": job_id,
+                "error": f"{type(exc).__name__}: {exc}",
+            }), 500
 
     return blueprint

@@ -1441,3 +1441,45 @@ The overall dashboard average improved approximately 61.4%
 against the original 7.903 s baseline.
 
 These are sequential localhost measurements, not a load test.
+
+## 30 December 2026 — Asynchronous dashboard quote refresh
+
+Replaced the synchronous dashboard quote-refresh HTTP operation with a
+background worker.
+
+Implementation:
+- POST `/api/market-data/quotes/refresh` creates or reuses an active job
+  and returns HTTP 202 with its job ID.
+- GET `/api/market-data/quotes/refresh/<job_id>` exposes job status.
+- `market_data/quote_refresh_worker.py` runs the quote batch in a
+  separate process.
+- `market_data/quote_refresh_state.py` stores job state using atomic
+  JSON replacement and an inter-process file lock.
+- State files and lock files use restrictive permissions.
+- Stale active jobs are recovered, and updates from an older worker
+  cannot overwrite a newer job.
+- The worker retains the PostgreSQL advisory lock and existing
+  post-completion cooldown behaviour.
+- Dashboard JavaScript polls the job endpoint every 1.5 seconds, with
+  a maximum wait of 15 minutes, and handles completed, failed,
+  cooldown, already-running and missing-job states.
+
+The quote batch continues to use the existing quote provider scope;
+mutual-fund NAV history remains part of the historical market-data
+refresh workflow.
+
+## 30 December 2026 — MFapi transient-failure retries
+
+Added bounded retries to the MFapi provider for both historical NAV
+and latest NAV requests.
+
+- Maximum three attempts.
+- Retry delays of 1 second and 2 seconds.
+- Retries network errors and HTTP 429, 500, 502, 503 and 504.
+- Does not retry non-transient HTTP errors such as 404.
+- Invalid JSON and unexpected response formats remain errors.
+- Added provider tests for successful retries, exhausted retries,
+  retryable HTTP errors and non-retryable HTTP errors.
+
+No database schema or migration changes were required for these
+application-level changes.
