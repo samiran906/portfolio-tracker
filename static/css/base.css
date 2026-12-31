@@ -365,3 +365,515 @@ tbody td:first-child {
         text-align: left;
     }
 }
+
+
+
+/* PORTFOLIO UI PHASE 1A */
+:root {
+    color-scheme: light;
+    --ui-bg: #f4f6fa;
+    --ui-surface: #ffffff;
+    --ui-surface-soft: #f8fafc;
+    --ui-text: #172033;
+    --ui-muted: #64748b;
+    --ui-border: #e2e8f0;
+    --ui-accent: #3156a3;
+    --ui-accent-hover: #244581;
+    --ui-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
+    --ui-nav-active: #eaf0ff;
+}
+
+html[data-theme="dark"] {
+    color-scheme: dark;
+    --ui-bg: #101722;
+    --ui-surface: #182231;
+    --ui-surface-soft: #202d3e;
+    --ui-text: #e7edf6;
+    --ui-muted: #a5b2c4;
+    --ui-border: #344255;
+    --ui-accent: #91b4ff;
+    --ui-accent-hover: #b2caff;
+    --ui-shadow: 0 8px 24px rgba(0, 0, 0, 0.20);
+    --ui-nav-active: #293b59;
+}
+
+html {
+    scroll-behavior: smooth;
+}
+
+body {
+    background: var(--ui-bg);
+    color: var(--ui-text);
+    transition: background-color 160ms ease, color 160ms ease;
+}
+
+.topbar {
+    position: relative;
+    gap: 18px;
+    background: var(--ui-surface);
+    color: var(--ui-text);
+    border-bottom: 1px solid var(--ui-border);
+    box-shadow: var(--ui-shadow);
+}
+
+.brand h1,
+.brand p,
+.header-meta,
+.header-meta strong,
+.meta-label {
+    color: var(--ui-text);
+}
+
+.meta-label,
+.brand p {
+    color: var(--ui-muted);
+}
+
+.main-nav {
+    gap: 6px;
+}
+
+.nav-button {
+    border-radius: 10px;
+    transition: background-color 150ms ease, color 150ms ease;
+}
+
+.nav-button.active {
+    background: var(--ui-nav-active);
+    color: var(--ui-accent);
+}
+
+.theme-toggle {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    margin: 0;
+    border: 1px solid var(--ui-border);
+    border-radius: 12px;
+    background: var(--ui-surface-soft);
+    color: var(--ui-text);
+    font-size: 20px;
+    cursor: pointer;
+}
+
+.theme-toggle:hover {
+    border-color: var(--ui-accent);
+}
+
+.skip-link {
+    position: fixed;
+    z-index: 10000;
+    top: 8px;
+    left: 8px;
+    padding: 10px 14px;
+    transform: translateY(-160%);
+    border-radius: 8px;
+    background: var(--ui-surface);
+    color: var(--ui-text);
+    box-shadow: var(--ui-shadow);
+}
+
+.skip-link:focus {
+    transform: translateY(0);
+}
+
+.container {
+    color: var(--ui-text);
+}
+
+.section,
+.card,
+.metric-card,
+.holding-card,
+.table-container,
+.panel {
+    color: var(--ui-text);
+}
+
+html[data-theme="dark"] .container,
+html[data-theme="dark"] .section,
+html[data-theme="dark"] .card,
+html[data-theme="dark"] .metric-card,
+html[data-theme="dark"] .holding-card,
+html[data-theme="dark"] .table-container,
+html[data-theme="dark"] .panel {
+    background-color: var(--ui-surface);
+    border-color: var(--ui-border);
+}
+
+html[data-theme="dark"] table {
+    color: var(--ui-text);
+}
+
+html[data-theme="dark"] th {
+    background: var(--ui-surface-soft);
+    color: var(--ui-muted);
+}
+
+html[data-theme="dark"] td {
+    border-color: var(--ui-border);
+}
+
+html[data-theme="dark"] input,
+html[data-theme="dark"] select,
+html[data-theme="dark"] textarea {
+    background: var(--ui-surface-soft);
+    color: var(--ui-text);
+    border-color: var(--ui-border);
+}
+
+html[data-theme="dark"] input::placeholder,
+html[data-theme="dark"] textarea::placeholder {
+    color: var(--ui-muted);
+}
+
+html[data-theme="dark"] .error-message {
+    border-color: #854747;
+    background: #3a2428;
+    color: #ffd5d5;
+}
+
+html[data-theme="dark"] .status-pill {
+    border-color: var(--ui-border);
+}
+
+html[data-theme="dark"] a {
+    color: var(--ui-accent);
+}
+
+html[data-theme="dark"] button {
+    color: inherit;
+}
+
+html[data-theme="dark"] .nav-button.active {
+    color: var(--ui-accent);
+}
+
+html[data-theme="dark"] .footer {
+    color: var(--ui-muted);
+    border-color: var(--ui-border);
+}
+
+button,
+input,
+select,
+textarea,
+a {
+    -webkit-tap-highlight-color: transparent;
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+a:focus-visible {
+    outline: 2px solid var(--ui-accent);
+    outline-offset: 3px;
+}
+
+@media (max-width: 760px) {
+    body {
+        padding-bottom: calc(76px + env(safe-area-inset-bottom));
+    }
+
+    .topbar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 12px;
+        padding: 12px 14px;
+    }
+
+    .brand {
+        flex: 1 1 auto;
+        min-width: 0;
+    }
+
+    .brand h1 {
+        font-size: 17px;
+    }
+
+    .brand p {
+        font-size: 11px;
+    }
+
+    .theme-toggle {
+        order: 2;
+    }
+
+    .main-nav {
+        position: fixed;
+        z-index: 999;
+        right: 0;
+        bottom: 0;
+        left: 0;
+        display: flex;
+        justify-content: space-around;
+        align-items: stretch;
+        gap: 4px;
+        width: 100%;
+        padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
+        margin: 0;
+        border-top: 1px solid var(--ui-border);
+        background: var(--ui-surface);
+        box-shadow: 0 -6px 20px rgba(15, 23, 42, 0.10);
+    }
+
+    .main-nav .nav-button {
+        flex: 1 1 0;
+        min-width: 0;
+        padding: 10px 3px;
+        text-align: center;
+        font-size: 11px;
+        white-space: nowrap;
+    }
+
+    .header-meta {
+        order: 3;
+        display: flex;
+        flex: 1 0 100%;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 8px 14px;
+        font-size: 12px;
+    }
+
+    .container {
+        width: 100%;
+        max-width: 100%;
+        padding-right: 12px;
+        padding-left: 12px;
+    }
+
+    table {
+        min-width: 600px;
+    }
+
+    .table-container {
+        max-width: 100%;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    html {
+        scroll-behavior: auto;
+    }
+
+    *,
+    *::before,
+    *::after {
+        transition-duration: 0.01ms !important;
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+    }
+}
+
+
+
+
+/* PORTFOLIO UI PHASE 1A - DARK THEME TOKEN FIX */
+
+/* Map the original application tokens to the active dark theme. */
+html[data-theme="dark"] {
+    --bg: #101722;
+    --surface: #182231;
+    --surface-muted: #202d3e;
+    --border: #344255;
+    --text: #e7edf6;
+    --muted: #a5b2c4;
+    --muted-dark: #c2ccda;
+    --accent: #91b4ff;
+
+    --positive: #4ade80;
+    --positive-soft: #173626;
+    --negative: #f87171;
+    --negative-soft: #3a2428;
+
+    --shadow: 0 8px 24px rgba(0, 0, 0, 0.20);
+
+    /* Compatibility aliases used by Securities and Transactions. */
+    --text-muted: var(--muted);
+    --card-background: var(--surface);
+    --border-color: var(--border);
+    --table-header-background: var(--surface-muted);
+    --table-hover-background: #263448;
+    --text-color: var(--text);
+    --muted-text: var(--muted);
+    --hover-background: #263448;
+    --muted-color: var(--muted);
+}
+
+/* General text and table contrast. */
+html[data-theme="dark"] body,
+html[data-theme="dark"] .container,
+html[data-theme="dark"] .section,
+html[data-theme="dark"] .section-header,
+html[data-theme="dark"] .section-header h2,
+html[data-theme="dark"] table,
+html[data-theme="dark"] tbody td,
+html[data-theme="dark"] .metric-card,
+html[data-theme="dark"] .metric-card strong {
+    color: var(--text);
+}
+
+html[data-theme="dark"] tbody td {
+    border-bottom-color: var(--border);
+}
+
+html[data-theme="dark"] tbody tr:hover {
+    background: var(--table-hover-background);
+}
+
+/* Management: remove hard-coded light form and button colours. */
+html[data-theme="dark"] .secondary-button {
+    background: var(--surface-soft);
+    color: var(--text);
+    border-color: var(--border);
+}
+
+html[data-theme="dark"] .secondary-button:hover {
+    background: var(--table-hover-background);
+    border-color: var(--muted);
+}
+
+html[data-theme="dark"] .form-field label {
+    color: var(--text);
+}
+
+html[data-theme="dark"] .form-field input,
+html[data-theme="dark"] .form-field select,
+html[data-theme="dark"] .form-field textarea {
+    background: var(--surface-soft);
+    color: var(--text);
+    border-color: var(--border);
+}
+
+html[data-theme="dark"] .form-field input::placeholder,
+html[data-theme="dark"] .form-field textarea::placeholder {
+    color: var(--muted);
+}
+
+html[data-theme="dark"] .status-badge.active {
+    background: #173626;
+    color: #86efac;
+}
+
+html[data-theme="dark"] .status-badge.inactive {
+    background: #293648;
+    color: #c2ccda;
+}
+
+/* Securities: text, forms, tables and buttons. */
+html[data-theme="dark"] .page-heading p,
+html[data-theme="dark"] .securities-toolbar p,
+html[data-theme="dark"] .security-subtext,
+html[data-theme="dark"] .securities-empty-state {
+    color: var(--muted);
+}
+
+html[data-theme="dark"] .securities-account-section,
+html[data-theme="dark"] .securities-button,
+html[data-theme="dark"] .securities-form-section input,
+html[data-theme="dark"] .securities-form-section select {
+    background: var(--surface);
+    color: var(--text);
+    border-color: var(--border);
+}
+
+html[data-theme="dark"] .securities-account-section th,
+html[data-theme="dark"] .securities-form-section input[readonly] {
+    background: var(--surface-soft);
+    color: var(--muted);
+}
+
+html[data-theme="dark"] .securities-account-section tbody tr:hover,
+html[data-theme="dark"] .securities-button:hover {
+    background: var(--table-hover-background);
+}
+
+html[data-theme="dark"] .securities-account-section th,
+html[data-theme="dark"] .securities-account-section td {
+    border-color: var(--border);
+}
+
+html[data-theme="dark"] .security-form-error,
+html[data-theme="dark"] #security-message.error {
+    color: #fca5a5;
+}
+
+html[data-theme="dark"] #security-message.success {
+    color: #86efac;
+}
+
+/* Transactions: panels, filters, table and searchable picker. */
+html[data-theme="dark"] .transactions-panel,
+html[data-theme="dark"] .retirement-balance-card {
+    background: var(--surface);
+    border-color: var(--border);
+    color: var(--text);
+}
+
+html[data-theme="dark"] .transactions-summary,
+html[data-theme="dark"] .transactions-summary strong,
+html[data-theme="dark"] .transaction-filters label,
+html[data-theme="dark"] .transaction-entry-grid label,
+html[data-theme="dark"] .transaction-entry-heading h3 {
+    color: var(--text);
+}
+
+html[data-theme="dark"] .summary-label,
+html[data-theme="dark"] #transaction-message,
+html[data-theme="dark"] .transaction-entry-heading p,
+html[data-theme="dark"] .transaction-entry-grid small,
+html[data-theme="dark"] .security-picker-empty {
+    color: var(--muted);
+}
+
+html[data-theme="dark"] .transaction-filters select,
+html[data-theme="dark"] .transaction-entry-grid input,
+html[data-theme="dark"] .transaction-entry-grid select,
+html[data-theme="dark"] .transaction-entry-grid textarea {
+    background: var(--surface-soft);
+    color: var(--text);
+    border-color: var(--border);
+}
+
+html[data-theme="dark"] .transactions-table th,
+html[data-theme="dark"] .transaction-type {
+    background: var(--surface-soft);
+    color: var(--text);
+}
+
+html[data-theme="dark"] .transactions-table th,
+html[data-theme="dark"] .transactions-table td {
+    border-color: var(--border);
+}
+
+html[data-theme="dark"] .transactions-table tbody tr:hover,
+html[data-theme="dark"] .security-picker-option:hover,
+html[data-theme="dark"] .security-picker-option:focus {
+    background: var(--table-hover-background);
+}
+
+html[data-theme="dark"] .security-picker-options {
+    background: var(--surface);
+    border-color: var(--border);
+}
+
+html[data-theme="dark"] .security-picker-option {
+    color: var(--text);
+    border-color: var(--border);
+}
+
+html[data-theme="dark"] .retirement-total {
+    border-color: var(--border);
+}
+
+html[data-theme="dark"] #transaction-entry-message {
+    color: var(--text);
+}
