@@ -314,12 +314,6 @@ function applyCurrentValuation(data) {
         }
     }
 
-    if (data.valuation_date) {
-        document.getElementById("overview-valuation-date").textContent =
-            formatDate(data.valuation_date);
-        document.getElementById("valuation-date").textContent =
-            formatDate(data.valuation_date);
-    }
 
     // Recalculate account totals from the merged holdings and current cash.
     const currentAccounts = new Map(
@@ -617,10 +611,6 @@ async function loadDashboard() {
 function renderOverview(o) {
     if (!o) throw new Error("Dashboard overview is unavailable");
 
-    document.getElementById("valuation-date").textContent =
-        formatDate(o.valuation_date);
-    document.getElementById("overview-valuation-date").textContent =
-        formatDate(o.valuation_date);
 
     setMetric("net-worth", o.net_worth);
     setMetric("portfolio-value", o.portfolio_value);

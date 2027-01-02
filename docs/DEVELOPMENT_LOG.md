@@ -1588,3 +1588,75 @@ The optimization applies to the dashboard latest-quote refresh only.
 
 No database schema changes or migrations were made. The changes have
 not yet been committed or pushed.
+
+## 31 December 2026 – 2 January 2027 — Responsive frontend and PWA
+
+### Shared UI redesign
+
+Introduced a responsive, mobile-first shared application layout.
+
+- Refined the desktop header, branding and navigation presentation.
+- Added inline SVG navigation icons for Dashboard, Management,
+  Securities and Transactions.
+- Added a compact mobile header with branding, theme control and
+  portfolio status.
+- Added fixed mobile bottom navigation with compact icons and labels.
+- Added consistent light and dark theme styling.
+- Added persistent theme preference using browser local storage.
+- Uses the operating system colour preference when no saved preference
+  exists.
+- Added keyboard focus visibility, skip-to-content navigation and
+  reduced-motion handling.
+- Retained horizontal scrolling for wide tables on narrow screens.
+
+The shared UI redesign was committed as:
+
+`8a9e591 Redesign shared UI with responsive navigation and themes`
+
+### Progressive Web App support
+
+Added PWA support for compatible browsers, including Android Chrome.
+
+- Added the web app manifest and 192px/512px application icons.
+- Added service-worker registration and update handling.
+- Added an offline navigation fallback page.
+- Added a root-scoped `/service-worker.js` Flask route.
+- Added cache versioning for static assets.
+- Navigation requests use network-first handling with offline fallback.
+- Static resources use network-first handling with cached fallback.
+- API responses and application HTML pages are not generally cached.
+
+The dashboard JavaScript also received an initialization guard to
+prevent duplicate initialization of its initial dashboard requests.
+
+The PWA changes and shared-header FX removal were committed as:
+
+`895dc14 Add PWA support and remove FX from shared header`
+
+### FX header indicator removal
+
+The USD/INR indicator was removed from the shared header to reduce
+header clutter, particularly on mobile screens.
+
+The intraday FX backend, storage, refresh worker, current valuation
+selection and `/api/fx/current` endpoint remain available. The
+standalone `static/js/fx-header.js` file was retained for possible
+future reuse.
+
+### Subsequent visual refinements
+
+After the initial UI commit, additional CSS refinements were made to:
+
+- Improve desktop header spacing, typography and active navigation.
+- Reduce mobile navigation icon and label sizing.
+- Keep all four mobile navigation items visible.
+- Compact the mobile header.
+- Keep the theme switcher and status indicator aligned on the right.
+- Maintain consistent brand-mark colour across both themes.
+
+These refinements are part of the current local frontend work and
+should be reviewed with the pending documentation changes before
+the next commit.
+
+Detailed frontend and PWA behaviour is documented in
+`docs/FRONTEND_UI_AND_PWA.md`.

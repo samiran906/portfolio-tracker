@@ -87,22 +87,25 @@ The selected FX metadata includes its source and, for intraday data, its
 
 Historical valuation and XIRR continue to use daily FX data only.
 
-## Shared header display
+## Shared header display — subsequently removed
 
-The shared template `templates/base.html` includes a USD/INR indicator.
+The original implementation displayed the USD/INR rate in the shared
+template `templates/base.html`, using `static/js/fx-header.js` to fetch
+`GET /api/fx/current`.
 
-The endpoint:
+The indicator was subsequently removed from the shared header as part
+of the responsive frontend refinement, to keep the header compact on
+desktop and mobile.
 
-`GET /api/fx/current`
+The backend endpoint remains available and continues to return the
+selected rate, source, freshness status and corresponding timestamp/date.
+The standalone JavaScript file was retained for possible future reuse.
 
-returns the selected rate, source, freshness status and corresponding
-timestamp/date.
+This UI removal does not disable intraday FX refresh, current valuation
+selection or the daily FX fallback. Historical valuation and XIRR
+continue to use daily FX data only.
 
-The separate script `static/js/fx-header.js` fetches this endpoint immediately
-and then every 60 seconds. It displays the rate to four decimal places and
-identifies whether the selected source is intraday or daily.
-
-If no rate is available, the header displays an unavailable state.
+See `docs/FRONTEND_UI_AND_PWA.md` for the current frontend behaviour.
 
 ## Tests
 

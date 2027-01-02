@@ -1099,3 +1099,37 @@ responses. It makes at most three attempts, with delays of 1 and
 2 seconds. Non-retryable errors are surfaced without retrying.
 
 Provider and asynchronous quote-refresh tests were added or updated.
+
+## Frontend and PWA status — 2 January 2027
+
+The application has a responsive, mobile-first shared UI.
+
+- Shared template: `templates/base.html`
+- Shared styles: `static/css/base.css`
+- Theme controller: `static/js/theme.js`
+- PWA registration/update handling: `static/js/pwa.js`
+- Service worker: `static/service-worker.js`
+- Manifest: `static/manifest.webmanifest`
+
+The shared header provides desktop navigation and a compact mobile
+layout. Mobile users have fixed bottom navigation for Dashboard,
+Management, Securities and Transactions.
+
+Light and dark themes are supported. The user's selection is saved
+in local storage; the system colour preference is used when no
+preference has been saved.
+
+PWA support includes a manifest, SVG icons, root-scoped service worker,
+versioned static-asset caching and an offline navigation fallback.
+API responses and general application HTML are not cached, avoiding
+the display of stale portfolio data as current information.
+
+The dashboard initialization sequence has a guard against repeated
+initialization in the same page context.
+
+The USD/INR indicator is no longer displayed in the shared header.
+Intraday FX refresh, valuation selection and the `/api/fx/current`
+endpoint remain available.
+
+Detailed implementation and deployment notes:
+`docs/FRONTEND_UI_AND_PWA.md`.
