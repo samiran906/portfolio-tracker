@@ -1,0 +1,26 @@
+{
+  "id": "/",
+  "name": "Portfolio Tracker",
+  "short_name": "Portfolio",
+  "description": "Personal investment portfolio dashboard",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#101722",
+  "theme_color": "#182231",
+  "icons": [
+    {
+      "src": "/static/icons/icon-192.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/static/icons/icon-512.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

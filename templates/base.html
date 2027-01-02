@@ -3,6 +3,12 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#182231">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <link rel="manifest" href="{{ url_for('static', filename='manifest.webmanifest') }}">
+    <link rel="apple-touch-icon" href="{{ url_for('static', filename='icons/icon-192.svg') }}">
 
 
     <script>
@@ -96,15 +102,6 @@
                 <span class="meta-label">Valuation Date</span>
                 <strong id="valuation-date">—</strong>
             </div>
-
-            <div class="header-fx">
-                <span class="meta-label">USD / INR</span>
-                <strong id="header-fx-rate">—</strong>
-                <span id="header-fx-source" class="header-fx-source">
-                    FX unavailable
-                </span>
-            </div>
-
             <div class="status-pill" id="status">
                 <span class="status-dot"></span>Loading
             </div>
@@ -131,12 +128,9 @@
 
     {% block scripts %}
     {% endblock %}
+<script src="{{ url_for('static', filename='js/theme.js') }}" defer></script>
 
-    <script data-cfasync="false"
-            src="{{ url_for('static', filename='js/fx-header.js') }}"></script>
-
-
-    <script src="{{ url_for('static', filename='js/theme.js') }}" defer></script>
+    <script src="{{ url_for('static', filename='js/pwa.js') }}" defer></script>
 
 </body>
 </html>

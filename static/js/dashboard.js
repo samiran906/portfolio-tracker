@@ -852,6 +852,10 @@ function escapeHtml(value) {
 }
 
 document.addEventListener("DOMContentLoaded", () => {
+    if (window.__portfolioDashboardInitializationStarted) return;
+
+    window.__portfolioDashboardInitializationStarted = true;
+
     setupHoldingsTabs();
 
     loadDashboard().then(loaded => {

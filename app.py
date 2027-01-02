@@ -7,7 +7,7 @@ import os
 import subprocess
 import sys
 
-from flask import Flask, jsonify, render_template, request
+from flask import Flask, jsonify, render_template, request, send_from_directory
 from psycopg import Error as PsycopgError
 from psycopg import connect
 from psycopg.rows import dict_row
@@ -163,6 +163,17 @@ def create_app():
             lambda: connect(_database_url(), row_factory=dict_row)
         )
     )
+
+    @app.get("/service-worker.js")
+    def service_worker():
+        response = send_from_directory(
+            app.static_folder,
+            "service-worker.js",
+            mimetype="application/javascript",
+        )
+        response.headers["Service-Worker-Allowed"] = "/"
+        response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+        return response
 
     @app.get("/")
     def dashboard():
